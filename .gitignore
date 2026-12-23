@@ -1,0 +1,9 @@
+/target/
+/kernel/target/
+/user/target/
+/easy-fs/target/
+/easy-fs-fuse/target/
+/images/
+*.swp
+*.tmp
+.DS_Store
