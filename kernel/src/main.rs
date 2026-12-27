@@ -10,6 +10,7 @@ use core::arch::global_asm;
 #[macro_use]
 mod console;
 mod config;
+mod fs;
 mod lang_items;
 mod loader;
 mod logging;
@@ -60,7 +61,9 @@ pub extern "C" fn rust_main(hart_id: usize, dtb_addr: usize) -> ! {
     println!("[kernel] timebase-frequency: {} Hz", fdt.timebase_frequency);
     platform::timer::init(fdt.timebase_frequency);
     let pmm_info = pmm::init(fdt, boot.dtb_addr);
-    paging::init(pmm_info.end);
+    let initrd = fdt.initrd;
+    paging::init(pmm_info.end, initrd);
+    fs::init(initrd);
     match fdt.chosen_boot_hart {
         Some(h) => println!("[kernel] chosen boot-hartid: {}", h),
         None => println!("[kernel] chosen boot-hartid: <absent>"),

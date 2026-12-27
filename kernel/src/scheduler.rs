@@ -7,11 +7,30 @@
 use core::cell::UnsafeCell;
 
 use crate::config::{MAX_TASKS, USER_STACK_TOP};
+use crate::fs::{self, FileInfo};
 use crate::loader;
 use crate::paging;
 use crate::trap::{self, TrapFrame};
 
-include!(concat!(env!("OUT_DIR"), "/apps.rs"));
+const MAX_FD: usize = 8;
+
+#[derive(Clone, Copy)]
+struct OpenFile {
+    used: bool,
+    info: FileInfo,
+    offset: usize,
+}
+
+const EMPTY_OPEN: OpenFile = OpenFile {
+    used: false,
+    info: FileInfo {
+        name: [0; 32],
+        size: 0,
+        first_block: 0,
+        block_count: 0,
+    },
+    offset: 0,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProcState {
@@ -33,6 +52,7 @@ struct Process {
     exit_code: i32,
     wait_pid: isize,
     wait_ptr: usize,
+    files: [OpenFile; MAX_FD],
 }
 
 const EMPTY_PROC: Process = Process {
@@ -45,6 +65,7 @@ const EMPTY_PROC: Process = Process {
     exit_code: 0,
     wait_pid: 0,
     wait_ptr: 0,
+    files: [EMPTY_OPEN; MAX_FD],
 };
 
 struct Scheduler {
@@ -70,15 +91,6 @@ static SCHED: Global = Global(UnsafeCell::new(Scheduler {
 
 fn sched() -> &'static mut Scheduler {
     unsafe { &mut *SCHED.0.get() }
-}
-
-fn find_app(name: &str) -> Option<(&'static str, &'static [u8])> {
-    for &(app_name, data) in APPS {
-        if app_name == name {
-            return Some((app_name, data));
-        }
-    }
-    None
 }
 
 fn reset(s: &mut Scheduler) {
@@ -246,6 +258,7 @@ pub fn fork_current(frame: &mut TrapFrame) {
     frame.sepc += 4;
     let parent_pid = s.procs[cur].pid;
     let parent_root = s.procs[cur].root;
+    let parent_files = s.procs[cur].files;
     let Some(slot) = alloc_slot(s) else {
         frame.regs[10] = (-1isize) as usize;
         return;
@@ -269,37 +282,52 @@ pub fn fork_current(frame: &mut TrapFrame) {
         exit_code: 0,
         wait_pid: 0,
         wait_ptr: 0,
+        files: parent_files,
     };
     s.total += 1;
     frame.regs[10] = pid;
     crate::println!("[kernel] fork: pid {} -> pid {}", parent_pid, pid);
 }
 
-/// Replace the current process image with an embedded ELF application.
+/// Replace the current process image with an ELF from easy-fs.
 pub fn exec_current(frame: &mut TrapFrame, name: &str) -> bool {
     let s = sched();
     let cur = s.current;
     let pid = s.procs[cur].pid;
     let old_root = s.procs[cur].root;
-    let Some((app_name, elf)) = find_app(name) else {
-        frame.regs[10] = (-1isize) as usize;
-        frame.sepc += 4;
-        return false;
-    };
-    let loaded = match loader::load_elf(elf) {
+    let app_name = name.trim_start_matches('/');
+    let loaded = match loader::load_elf_by_name(app_name) {
         Ok(loaded) => loaded,
         Err(e) => {
-            crate::println!("[kernel] exec {} failed: {}", name, e);
+            crate::println!("[kernel] exec {} failed: {}", app_name, e);
             frame.regs[10] = (-1isize) as usize;
             frame.sepc += 4;
             return false;
         }
     };
     let new_frame = new_frame(loaded.entry);
+    // Names in the process table are &'static str; use a small fixed table lookup.
+    let display_name: &'static str = match app_name {
+        "shell" => "shell",
+        "hello" => "hello",
+        "power3" => "power3",
+        "power5" => "power5",
+        "power7" => "power7",
+        "yield0" => "yield0",
+        "yield1" => "yield1",
+        "yield2" => "yield2",
+        "sleep" => "sleep",
+        "bad_address" => "bad_address",
+        "bad_instruction" => "bad_instruction",
+        "bad_register" => "bad_register",
+        _ => "app",
+    };
+    let s = sched();
     s.procs[cur].root = loaded.root;
-    s.procs[cur].name = app_name;
+    s.procs[cur].name = display_name;
     s.procs[cur].frame = new_frame;
     s.procs[cur].state = ProcState::Running;
+    s.procs[cur].files = [EMPTY_OPEN; MAX_FD];
     *frame = new_frame;
     paging::activate(loaded.root);
     paging::free_user_space(old_root);
@@ -367,7 +395,57 @@ pub fn wait_current(frame: &mut TrapFrame, target: isize, code_ptr: usize) {
     }
 }
 
-/// Return the current process id.
+/// Open a file from the easy-fs root directory for the current process.
+pub fn open_current(name: &str, _flags: usize) -> isize {
+    let s = sched();
+    let cur = s.current;
+    let Some(info) = fs::find(name) else {
+        return -1;
+    };
+    for fd in 3..MAX_FD {
+        if !s.procs[cur].files[fd].used {
+            s.procs[cur].files[fd] = OpenFile {
+                used: true,
+                info,
+                offset: 0,
+            };
+            return fd as isize;
+        }
+    }
+    -1
+}
+
+/// Close a file descriptor of the current process.
+pub fn close_current(fd: usize) -> isize {
+    if !(3..MAX_FD).contains(&fd) {
+        return -1;
+    }
+    let s = sched();
+    let cur = s.current;
+    if !s.procs[cur].files[fd].used {
+        return -1;
+    }
+    s.procs[cur].files[fd] = EMPTY_OPEN;
+    0
+}
+
+/// Read from an open file fd into a validated user buffer slice.
+pub fn read_fd_current(fd: usize, buf: &mut [u8]) -> isize {
+    if !(3..MAX_FD).contains(&fd) {
+        return -1;
+    }
+    let s = sched();
+    let cur = s.current;
+    let file = &mut s.procs[cur].files[fd];
+    if !file.used {
+        return -1;
+    }
+    let n = fs::read_at(&file.info, file.offset, buf);
+    file.offset += n;
+    n as isize
+}
+
+/// Return the current process id./// Return the current process id.
 pub fn current_pid() -> usize {
     let s = sched();
     s.procs[s.current].pid
@@ -377,11 +455,8 @@ pub fn current_pid() -> usize {
 pub fn run_all() -> ! {
     let s = sched();
     reset(s);
-    let Some((name, elf)) = find_app("shell") else {
-        crate::println!("[kernel] missing shell application");
-        crate::sbi::shutdown();
-    };
-    let loaded = match loader::load_elf(elf) {
+    let name = "shell";
+    let loaded = match loader::load_elf_by_name(name) {
         Ok(loaded) => loaded,
         Err(e) => {
             crate::println!("[kernel] failed to load shell: {}", e);
@@ -399,6 +474,7 @@ pub fn run_all() -> ! {
         exit_code: 0,
         wait_pid: 0,
         wait_ptr: 0,
+        files: [EMPTY_OPEN; MAX_FD],
     };
     s.current = 0;
     s.next_pid = 2;

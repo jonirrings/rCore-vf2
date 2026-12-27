@@ -79,6 +79,17 @@
 - **资源回收**：`pmm::free_frame` 和 `paging::free_user_space` 回收用户页、页表页和根页表；父子切换时先切 `satp` 再释放旧页表。
 - **shell**：`apps/src/bin/shell.rs` 提供提示符、行编辑回显、`help`、`exit`；每条命令通过 fork + exec 子进程执行，父进程 waitpid 并打印子进程退出码。
 
+## lab6 新增内容
+
+- `easy-fs/`：no_std 只读文件系统库。512 字节块；块 0 超级块，块 1..=4 根目录固定区（32 项、每项 64 字节），块 5 起连续数据块；提供 `EasyFs<D: BlockDevice>` 的挂载、查找、遍历和 `read_at`/`read_file`。
+- `easy-fs-fuse/`：宿主打包工具，把 `images/apps/*.elf`（去掉 `.elf` 作为文件名）和 `rootfs/` 文件打包成 `images/initramfs.img`。
+- `kernel/fs.rs`：实现 `RamDisk` 内存块设备，按物理地址读取 initrd；全局挂载 `EasyFs`，启动时打印文件列表；提供 `find`、`read_at`、`read_file`、`list_names`。
+- 启动约定：QEMU 使用 `-kernel images/kernel.bin -initrd images/initramfs.img`；内核从 DTB `/chosen` 解析 initrd 起止，`pmm` 将其排除分配；若 initrd 落在内核恒等映射大页窗口外，`paging` 在每次创建页表时额外建立 supervisor 恒等映射，保证 VF2 等加载地址可用。
+- 进程 fd 表：每个进程最多 8 个 fd，0 为标准输入、1/2 为控制台输出，3.. 为 easy-fs 打开文件；fork 继承 fd 表，exec 清空。
+- 系统调用：`openat(56)`（自定义简化 ABI：a0=路径、a1=flags）、`close(57)`、文件 `read(63)`、目录列表 `list(500)`；`write(64)` 只允许控制台 fd，根文件系统只读。
+- `loader`：应用不再内嵌内核，`load_elf_by_name` 从 easy-fs 读取到 64KB 静态缓冲区后按 ELF 加载；初始 shell 和 `exec` 都从根文件系统加载。
+- `shell`：新增 `ls` 和 `cat <file>` 内建命令；测试根文件为 `rootfs/test.txt`。
+
 ## 后续目标结构
 
 随着实验推进逐步拆分，不预先创建空模块：

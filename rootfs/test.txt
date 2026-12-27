@@ -1,0 +1,1 @@
+hello from easy-fs initrd!

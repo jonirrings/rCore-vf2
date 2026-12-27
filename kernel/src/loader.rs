@@ -1,6 +1,9 @@
 //! Minimal ELF64 loader for user applications on Sv39.
 
+use core::cell::UnsafeCell;
+
 use crate::config::{USER_STACK_BOTTOM, USER_STACK_PAGES, USER_STACK_TOP};
+use crate::fs;
 use crate::paging;
 use crate::pmm::{self, PAGE_SIZE};
 
@@ -11,6 +14,14 @@ pub struct LoadedApp {
     /// Physical address of the task's page-table root.
     pub root: usize,
 }
+
+const ELF_BUF_SIZE: usize = 64 * 1024;
+
+struct ElfBuf(UnsafeCell<[u8; ELF_BUF_SIZE]>);
+
+unsafe impl Sync for ElfBuf {}
+
+static ELF_BUF: ElfBuf = ElfBuf(UnsafeCell::new([0; ELF_BUF_SIZE]));
 
 fn rd_u16(data: &[u8], off: usize) -> Option<u16> {
     let b = data.get(off..off + 2)?;
@@ -35,6 +46,13 @@ fn align_down(v: usize, align: usize) -> usize {
 
 fn align_up(v: usize, align: usize) -> usize {
     (v + align - 1) & !(align - 1)
+}
+
+/// Load an ELF file from the mounted easy-fs root filesystem.
+pub fn load_elf_by_name(name: &str) -> Result<LoadedApp, &'static str> {
+    let buf = unsafe { &mut *ELF_BUF.0.get() };
+    let size = fs::read_file(name, buf).ok_or("file not found")?;
+    load_elf(&buf[..size])
 }
 
 /// Parse an ELF64 RISC-V executable and map its segments into a new page table.
@@ -62,7 +80,7 @@ pub fn load_elf(elf: &[u8]) -> Result<LoadedApp, &'static str> {
         let ph = phoff + idx * phentsize;
         let p_type = rd_u32(elf, ph).ok_or("truncated program header")?;
         if p_type != 1 {
-            continue; // PT_LOAD
+            continue;
         }
         let p_flags = rd_u32(elf, ph + 4).ok_or("truncated program header")?;
         let p_offset = rd_u64(elf, ph + 8).ok_or("truncated program header")? as usize;
@@ -88,7 +106,6 @@ pub fn load_elf(elf: &[u8]) -> Result<LoadedApp, &'static str> {
             let Some(frame) = pmm::alloc_frame() else {
                 return Err("out of frames for ELF segment");
             };
-            // Copy the file-backed portion intersecting this page.
             let page_end = page + PAGE_SIZE;
             let copy_start = core::cmp::max(page, p_vaddr);
             let copy_end = core::cmp::min(page_end, p_vaddr + p_filesz);
@@ -110,7 +127,6 @@ pub fn load_elf(elf: &[u8]) -> Result<LoadedApp, &'static str> {
         }
     }
 
-    // Map a fixed-size user stack.
     for i in 0..USER_STACK_PAGES {
         let Some(frame) = pmm::alloc_frame() else {
             return Err("out of frames for user stack");

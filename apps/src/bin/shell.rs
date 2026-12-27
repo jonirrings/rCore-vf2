@@ -78,7 +78,38 @@ pub extern "C" fn _start() -> ! {
             break;
         }
         if cmd == "help" {
-            println!("commands: hello power3 power5 power7 yield0 yield1 yield2 sleep bad_address bad_instruction bad_register exit");
+            println!("commands: ls cat <file> hello power3 power5 power7 yield0 yield1 yield2 sleep bad_address bad_instruction bad_register exit");
+            continue;
+        }
+        if cmd == "ls" {
+            let mut buf = [0u8; 512];
+            let n = lab_apps::list_dir(&mut buf);
+            if n > 0 {
+                lab_apps::write(1, &buf[..n as usize]);
+            }
+            continue;
+        }
+        if let Some(file) = cmd.strip_prefix("cat ") {
+            let file = file.trim();
+            let mut path = [0u8; 64];
+            let bytes = file.as_bytes();
+            let n = bytes.len().min(path.len() - 1);
+            path[..n].copy_from_slice(&bytes[..n]);
+            path[n] = 0;
+            let fd = lab_apps::open_cstr(&path);
+            if fd < 0 {
+                println!("cat: {}: not found", file);
+                continue;
+            }
+            let mut buf = [0u8; 128];
+            loop {
+                let r = lab_apps::read(fd as usize, &mut buf);
+                if r <= 0 {
+                    break;
+                }
+                lab_apps::write(1, &buf[..r as usize]);
+            }
+            lab_apps::close(fd as usize);
             continue;
         }
         let pid = lab_apps::syscall(SYSCALL_FORK, 0, 0, 0);

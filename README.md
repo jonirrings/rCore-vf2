@@ -40,6 +40,12 @@
   - `fork` 复制当前进程的 Sv39 用户页表与全部用户页；`exec` 从内嵌 ELF 表按名称加载新镜像并释放旧地址空间
   - `waitpid` 支持阻塞等待、子进程退出唤醒、退出码写回和僵尸进程回收
   - shell 可依次运行 hello、power、yield、sleep 和异常测试程序，异常子进程不影响父 shell
+- `lab6` 已完成：
+  - 新增只读 `easy-fs` 库与 `easy-fs-fuse` 打包工具，生成 `images/initramfs.img`
+  - QEMU 改为 `-kernel kernel.bin -initrd initramfs.img`，内核从 DTB `/chosen` 获取 initrd 区间并保留
+  - 新增 `fs.rs` 和内存块设备 `RamDisk`，挂载根文件系统并打印文件列表
+  - 新增 `openat(56)`、`close(57)`、文件 `read(63)`、目录列表（自定义 500）；`write` 仅支持控制台 fd
+  - shell 支持 `ls`、`cat <file>`；`exec` 改为按名称从根文件系统加载 ELF，不再内嵌应用表
 - 后续实验按 [docs/ROADMAP.md](docs/ROADMAP.md) 顺序推进。
 
 ## 环境
@@ -61,7 +67,7 @@ cargo xtask build
 # 在 QEMU 运行
 cargo xtask run
 
-# 自动跑当前（lab5）输出检查（通过 QEMU stdin 向 shell 输入命令）
+# 自动跑当前（lab6）输出检查（通过 QEMU stdin 向 shell 输入命令）
 cargo xtask test
 
 # 启动带 GDB stub 的 QEMU（默认 -s -S，等待 :1234）

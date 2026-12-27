@@ -31,11 +31,11 @@ VF2 需要的 DTB 不编进内核，由引导环境提供；QEMU 使用 QEMU 生
 qemu-system-riscv64 \
   -machine virt -m 256M -nographic \
   -bios firmware/rustsbi-prototyper-jump.bin \
-  -device loader,file=images/kernel.bin,addr=0x80200000 \
+  -kernel images/kernel.bin \
   -initrd images/initramfs.img
 ```
 
-内存起点 `0x80000000`，RustSBI 占用 `0x80000000..0x80200000`，内核入口 `0x80200000`。`-initrd` 需要最终确认会把地址写入 DT `/chosen/linux,initrd-start`、`linux,initrd-end`，这是 lab6 的验收项之一。
+内存起点 `0x80000000`，RustSBI 占用 `0x80000000..0x80200000`，内核入口 `0x80200000`。`-initrd` 配合 `-kernel` 会把地址写入 DT `/chosen/linux,initrd-start`、`linux,initrd-end`，lab6 已验证（QEMU 要求 `-initrd` 必须与 `-kernel` 一起使用）。
 
 ### VF2
 

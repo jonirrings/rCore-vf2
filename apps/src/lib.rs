@@ -99,3 +99,25 @@ pub fn get_time_ms() -> isize {
         -1
     }
 }
+
+
+pub const SYSCALL_OPENAT: usize = 56;
+pub const SYSCALL_CLOSE: usize = 57;
+pub const SYSCALL_READ: usize = 63;
+pub const SYSCALL_LIST: usize = 500;
+
+pub fn read(fd: usize, buf: &mut [u8]) -> isize {
+    syscall(SYSCALL_READ, fd, buf.as_mut_ptr() as usize, buf.len())
+}
+
+pub fn close(fd: usize) -> isize {
+    syscall(SYSCALL_CLOSE, fd, 0, 0)
+}
+
+pub fn open_cstr(path: &[u8]) -> isize {
+    syscall(SYSCALL_OPENAT, path.as_ptr() as usize, 0, 0)
+}
+
+pub fn list_dir(buf: &mut [u8]) -> isize {
+    syscall(SYSCALL_LIST, buf.as_mut_ptr() as usize, buf.len(), 0)
+}

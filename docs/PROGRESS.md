@@ -20,12 +20,14 @@
 - [x] lab4：用户态页错误隔离与自动化测试
 - [x] lab5：进程表、PID、fork 地址空间复制、exec ELF 替换、waitpid 阻塞/唤醒与子进程回收
 - [x] lab5：交互式 shell、控制台输入、进程级页表切换与自动化测试
+- [x] lab6：easy-fs 库与 easy-fs-fuse 打包工具、只读根文件系统 initrd
+- [x] lab6：DTB `/chosen` initrd 解析与保留、内存块设备、文件 fd 与 open/read/close
+- [x] lab6：shell `ls`/`cat`，应用 ELF 改由根文件系统加载
 
 ## 待完成
 
 ### QEMU
 
-- [ ] lab6：easy-fs + initrd 内存块设备
 - [ ] lab7：进程间通信
 - [ ] lab8：并发与同步
 - [ ] QEMU 全章节自动测试
@@ -40,4 +42,4 @@
 
 ## 当前问题
 
-- 无。`lab5` 已通过 QEMU 自动测试（交互 shell、fork/exec/waitpid、异常子进程回收）。
+- 无。`lab6` 已通过 QEMU 自动测试（initrd easy-fs、ls/cat、从文件系统 exec）。

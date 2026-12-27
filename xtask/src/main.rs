@@ -9,7 +9,6 @@ use std::net::{SocketAddr, TcpStream};
 use std::process::{self, Command};
 use std::time::Duration;
 
-const KERNEL_ADDR: &str = "0x80200000";
 const TARGET: &str = "riscv64gc-unknown-none-elf";
 
 fn root() -> PathBuf {
@@ -135,7 +134,29 @@ fn build_user_app() -> Result<(), String> {
     Ok(())
 }
 
-fn build_kernel() -> Result<(PathBuf, PathBuf), String> {
+fn build_initramfs() -> Result<PathBuf, String> {
+    let root = root();
+    let fuse_dir = root.join("easy-fs-fuse");
+    let mut build = Command::new("cargo");
+    build
+        .arg("build")
+        .arg("--release")
+        .current_dir(&fuse_dir)
+        .env_remove("RUSTC_WRAPPER");
+    run(build, "easy-fs-fuse build")?;
+    let tool = fuse_dir.join("target/release/easy-fs-fuse");
+    let out = root.join("images/initramfs.img");
+    let mut cmd = Command::new(&tool);
+    cmd.arg(&out)
+        .arg(root.join("images/apps"))
+        .arg(root.join("rootfs"))
+        .current_dir(&root);
+    run(cmd, "easy-fs-fuse")?;
+    println!("[build] {}", out.display());
+    Ok(out)
+}
+
+fn build_kernel() -> Result<(PathBuf, PathBuf, PathBuf), String> {
     build_user_app()?;
     let root = root();
     let kernel_dir = root.join("kernel");
@@ -174,10 +195,11 @@ fn build_kernel() -> Result<(PathBuf, PathBuf), String> {
         .arg(&out_bin);
     run(strip, "objcopy")?;
     println!("[build] {}", out_bin.display());
-    Ok((out_elf, out_bin))
+    let initrd = build_initramfs()?;
+    Ok((out_elf, out_bin, initrd))
 }
 
-fn qemu_command(kernel_bin: &Path, debug: bool) -> Result<Command, String> {
+fn qemu_command(kernel_bin: &Path, initrd: &Path, debug: bool) -> Result<Command, String> {
     let root = root();
     let firmware = root.join("firmware/rustsbi-prototyper-jump.bin");
     if !firmware.exists() {
@@ -191,11 +213,10 @@ fn qemu_command(kernel_bin: &Path, debug: bool) -> Result<Command, String> {
         .arg("-nographic")
         .arg("-bios")
         .arg(&firmware)
-        .arg("-device")
-        .arg(format!(
-            "loader,file={},addr={KERNEL_ADDR}",
-            kernel_bin.display()
-        ));
+        .arg("-kernel")
+        .arg(kernel_bin)
+        .arg("-initrd")
+        .arg(initrd);
     if debug {
         qemu.arg("-s").arg("-S");
     }
@@ -203,15 +224,15 @@ fn qemu_command(kernel_bin: &Path, debug: bool) -> Result<Command, String> {
 }
 
 fn run_qemu() -> Result<(), String> {
-    let (_, bin) = build_kernel()?;
-    let qemu = qemu_command(&bin, false)?;
+    let (_, bin, initrd) = build_kernel()?;
+    let qemu = qemu_command(&bin, &initrd, false)?;
     println!("[run] launching QEMU (Ctrl-A X to quit)");
     run(qemu, "qemu")
 }
 
 fn debug_qemu() -> Result<(), String> {
-    let (elf, bin) = build_kernel()?;
-    let qemu = qemu_command(&bin, true)?;
+    let (elf, bin, initrd) = build_kernel()?;
+    let qemu = qemu_command(&bin, &initrd, true)?;
     if TcpStream::connect_timeout(
         &"127.0.0.1:1234".parse::<SocketAddr>().unwrap(),
         Duration::from_millis(200),
@@ -236,8 +257,8 @@ fn debug_qemu() -> Result<(), String> {
 fn test_qemu() -> Result<(), String> {
     use std::io::Write;
     use std::process::Stdio;
-    let (_, bin) = build_kernel()?;
-    let mut qemu = qemu_command(&bin, false)?;
+    let (_, bin, initrd) = build_kernel()?;
+    let mut qemu = qemu_command(&bin, &initrd, false)?;
     qemu.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -257,6 +278,8 @@ fn test_qemu() -> Result<(), String> {
         "bad_address",
         "bad_instruction",
         "bad_register",
+        "ls",
+        "cat test.txt",
         "exit",
     ];
     std::thread::sleep(Duration::from_millis(300));
@@ -279,6 +302,10 @@ fn test_qemu() -> Result<(), String> {
         return Err(format!("qemu exited with {}", out.status));
     }
     for needle in [
+        "[kernel] easy-fs: mounted initrd",
+        "[kernel] reserved: initrd",
+        "hello from easy-fs initrd!",
+        "test.txt",
         "[kernel] init process: pid 1 (shell",
         "Test write A OK!",
         "Test write B OK!",
@@ -298,13 +325,13 @@ fn test_qemu() -> Result<(), String> {
             return Err(format!("expected output missing: {needle}"));
         }
     }
-    println!("[test] lab5 output checks passed");
+    println!("[test] lab6 output checks passed");
     Ok(())
 }
 
 fn clean() -> Result<(), String> {
     let root = root();
-    for dir in ["kernel/target", "user/target", "apps/target", "images"] {
+    for dir in ["kernel/target", "user/target", "apps/target", "easy-fs-fuse/target", "images"] {
         let p = root.join(dir);
         if p.exists() {
             fs::remove_dir_all(&p).map_err(|e| format!("remove {}: {e}", p.display()))?;

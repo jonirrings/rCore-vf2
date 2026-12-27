@@ -18,11 +18,17 @@ const HUGE_PAGE: usize = 2 * 1024 * 1024;
 
 static IDENTITY_END: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_ROOT: AtomicUsize = AtomicUsize::new(0);
+static INITRD_START: AtomicUsize = AtomicUsize::new(0);
+static INITRD_END: AtomicUsize = AtomicUsize::new(0);
 
-/// Initialise the kernel identity mapping range end.
-pub fn init(identity_end: usize) {
+/// Initialise the kernel identity mapping range end and optional initrd range.
+pub fn init(identity_end: usize, initrd: Option<(u64, u64)>) {
     let end = identity_end & !(HUGE_PAGE - 1);
     IDENTITY_END.store(end, Ordering::Relaxed);
+    if let Some((s, e)) = initrd {
+        INITRD_START.store(s as usize, Ordering::Relaxed);
+        INITRD_END.store(e as usize, Ordering::Relaxed);
+    }
     crate::println!(
         "[kernel] paging: Sv39 kernel identity map {:#x}..{:#x}",
         KERNEL_BASE,
@@ -107,6 +113,19 @@ fn map_kernel_identity(root: usize) {
         let entry = unsafe { &mut *table_at(l1_table).add(idx1) };
         *entry = make_pte(pa, PTE_V | PTE_R | PTE_W | PTE_X | PTE_A | PTE_D);
         pa += HUGE_PAGE;
+    }
+    // Map initrd 4K pages if it lies outside the kernel identity huge-page window.
+    let i_start = INITRD_START.load(Ordering::Relaxed) & !(PAGE_SIZE - 1);
+    let i_end = (INITRD_END.load(Ordering::Relaxed) + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+    if i_end > i_start && !(i_start >= KERNEL_BASE && i_end <= end) {
+        let mut pa = i_start;
+        while pa < i_end {
+            if !map_page(root, pa, pa, PTE_R | PTE_W) {
+                crate::println!("[kernel] paging: failed to map initrd page {:#x}", pa);
+                break;
+            }
+            pa += PAGE_SIZE;
+        }
     }
 }
 

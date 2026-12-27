@@ -29,6 +29,8 @@ impl TrapFrame {
     }
 }
 
+const SYSCALL_OPENAT: usize = 56;
+const SYSCALL_CLOSE: usize = 57;
 const SYSCALL_READ: usize = 63;
 const SYSCALL_WRITE: usize = 64;
 const SYSCALL_EXIT: usize = 93;
@@ -38,6 +40,7 @@ const SYSCALL_GETPID: usize = 172;
 const SYSCALL_FORK: usize = 220;
 const SYSCALL_EXEC: usize = 221;
 const SYSCALL_WAITPID: usize = 260;
+const SYSCALL_LIST: usize = 500;
 
 global_asm!(r#"
 .section .text
@@ -268,6 +271,21 @@ pub unsafe fn kernel_resume(code: usize) -> ! {
     kernel_resume_from_user(code)
 }
 
+fn read_user_cstr(ptr: usize, buf: &mut [u8]) -> Option<usize> {
+    let mut len = 0usize;
+    loop {
+        if len >= buf.len() - 1 || !paging::is_user_mapped(ptr + len) {
+            return None;
+        }
+        let b = unsafe { *((ptr + len) as *const u8) };
+        if b == 0 {
+            return Some(len);
+        }
+        buf[len] = b;
+        len += 1;
+    }
+}
+
 fn handle_syscall(frame: &mut TrapFrame) {
     let id = frame.regs[17]; // a7
     let a0 = frame.regs[10];
@@ -275,18 +293,51 @@ fn handle_syscall(frame: &mut TrapFrame) {
     let a2 = frame.regs[12];
     match id {
         SYSCALL_READ => {
-            if a0 != 0 || a2 == 0 || !paging::is_user_writable(a1, a2) {
+            if a2 == 0 || !paging::is_user_writable(a1, a2) {
                 frame.regs[10] = (-1isize) as usize;
-            } else if let Some(c) = crate::sbi::console_getchar() {
-                unsafe { (a1 as *mut u8).write_volatile(c) };
-                frame.regs[10] = 1;
+            } else if a0 == 0 {
+                if let Some(c) = crate::sbi::console_getchar() {
+                    unsafe { (a1 as *mut u8).write_volatile(c) };
+                    frame.regs[10] = 1;
+                } else {
+                    frame.regs[10] = 0;
+                }
             } else {
-                frame.regs[10] = 0;
+                let buf = unsafe { core::slice::from_raw_parts_mut(a1 as *mut u8, a2) };
+                frame.regs[10] = scheduler::read_fd_current(a0, buf) as usize;
+            }
+            frame.sepc += 4;
+        }
+        SYSCALL_OPENAT => {
+            let mut path = [0u8; 64];
+            if let Some(len) = read_user_cstr(a0, &mut path) {
+                if let Ok(name) = core::str::from_utf8(&path[..len]) {
+                    frame.regs[10] = scheduler::open_current(name, a1) as usize;
+                } else {
+                    frame.regs[10] = (-1isize) as usize;
+                }
+            } else {
+                frame.regs[10] = (-1isize) as usize;
+            }
+            frame.sepc += 4;
+        }
+        SYSCALL_CLOSE => {
+            frame.regs[10] = scheduler::close_current(a0) as usize;
+            frame.sepc += 4;
+        }
+        SYSCALL_LIST => {
+            if !paging::is_user_writable(a0, a1) {
+                frame.regs[10] = (-1isize) as usize;
+            } else {
+                let buf = unsafe { core::slice::from_raw_parts_mut(a0 as *mut u8, a1) };
+                frame.regs[10] = crate::fs::list_names(buf);
             }
             frame.sepc += 4;
         }
         SYSCALL_WRITE => {
-            if !paging::is_user_mapped_range(a1, a2) {
+            if a0 != 1 && a0 != 2 {
+                frame.regs[10] = (-1isize) as usize;
+            } else if !paging::is_user_mapped_range(a1, a2) {
                 crate::println!(
                     "[kernel] invalid write buffer ptr={:#x} len={:#x}",
                     a1,
@@ -318,35 +369,14 @@ fn handle_syscall(frame: &mut TrapFrame) {
         }
         SYSCALL_EXEC => {
             let mut path = [0u8; 64];
-            let mut len = 0usize;
-            let mut valid = true;
-            loop {
-                if len >= path.len() - 1 || !paging::is_user_mapped(a0 + len) {
-                    valid = false;
-                    break;
-                }
-                let b = unsafe { *((a0 + len) as *const u8) };
-                if b == 0 {
-                    break;
-                }
-                path[len] = b;
-                len += 1;
-            }
-            if !valid {
-                frame.regs[10] = (-1isize) as usize;
-                frame.sepc += 4;
-                return;
-            }
-            match core::str::from_utf8(&path[..len]) {
-                Ok(name) => {
+            if let Some(len) = read_user_cstr(a0, &mut path) {
+                if let Ok(name) = core::str::from_utf8(&path[..len]) {
                     scheduler::exec_current(frame, name);
                     return;
                 }
-                Err(_) => {
-                    frame.regs[10] = (-1isize) as usize;
-                    frame.sepc += 4;
-                }
             }
+            frame.regs[10] = (-1isize) as usize;
+            frame.sepc += 4;
         }
         SYSCALL_WAITPID => {
             scheduler::wait_current(frame, a0 as isize, a1);
