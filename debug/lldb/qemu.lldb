@@ -1,0 +1,12 @@
+# Connect LLDB to QEMU started by `cargo xtask debug`.
+# Run from the repository root:
+#   lldb -s debug/lldb/qemu.lldb
+# or: rust-lldb -s debug/lldb/qemu.lldb
+
+settings set target.load-script-from-symbol-file false
+target create images/kernel.elf
+gdb-remote 127.0.0.1:1234
+register read pc sp satp a0 a1
+disassemble -n _start
+breakpoint set --address 0x80200000
+continue

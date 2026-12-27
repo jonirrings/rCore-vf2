@@ -1,0 +1,226 @@
+//! Host-side task runner for the rCore QEMU/VF2 experiments.
+//!
+//! Kept dependency-free so it builds with the stable host toolchain.
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::net::{SocketAddr, TcpStream};
+use std::process::{self, Command};
+use std::time::Duration;
+
+const KERNEL_ADDR: &str = "0x80200000";
+const TARGET: &str = "riscv64gc-unknown-none-elf";
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask must live below the repository root")
+        .to_path_buf()
+}
+
+fn run(mut cmd: Command, what: &str) -> Result<(), String> {
+    let status = cmd
+        .status()
+        .map_err(|e| format!("failed to start {what}: {e}"))?;
+    if !status.success() {
+        return Err(format!("{what} failed with {status}"));
+    }
+    Ok(())
+}
+
+fn doctor() -> Result<(), String> {
+    let mut missing = false;
+    for (program, args) in [
+        ("rustc", &["--version"][..]),
+        ("cargo", &["--version"][..]),
+        ("rustup", &["show", "active-toolchain"][..]),
+        ("qemu-system-riscv64", &["--version"][..]),
+    ] {
+        match Command::new(program).args(args).output() {
+            Ok(out) if out.status.success() => {
+                let text = String::from_utf8_lossy(&out.stdout);
+                println!("[ok] {program}: {}", text.lines().next().unwrap_or(""));
+            }
+            Ok(out) => {
+                missing = true;
+                eprintln!(
+                    "[!!] {program} failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+            Err(e) => {
+                missing = true;
+                eprintln!("[!!] {program}: {e}");
+            }
+        }
+    }
+    let objcopy = find_objcopy().ok_or("neither llvm-objcopy nor rust-objcopy found")?;
+    println!("[ok] objcopy: {}", objcopy.display());
+    let fw = root().join("firmware/rustsbi-prototyper-jump.bin");
+    if fw.exists() {
+        println!("[ok] firmware: {}", fw.display());
+    } else {
+        missing = true;
+        eprintln!("[!!] missing firmware: {}", fw.display());
+    }
+    if missing {
+        Err("environment is incomplete".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn find_objcopy() -> Option<PathBuf> {
+    for name in ["llvm-objcopy", "rust-objcopy"] {
+        if let Ok(path) = which(name) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn which(program: &str) -> Result<PathBuf, ()> {
+    let path = env::var_os("PATH").ok_or(())?;
+    for dir in env::split_paths(&path) {
+        let candidate = dir.join(program);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    Err(())
+}
+
+fn build_kernel() -> Result<(PathBuf, PathBuf), String> {
+    let root = root();
+    let kernel_dir = root.join("kernel");
+    let mut build = Command::new("cargo");
+    build
+        .arg("build")
+        .arg("--release")
+        .current_dir(&kernel_dir)
+        // kache sets DW_AT_comp_dir to /proc/self/cwd, which breaks source
+        // line breakpoints in editors. Keep kernel debug info unwrapped.
+        .env_remove("RUSTC_WRAPPER");
+    run(build, "kernel build")?;
+
+    let elf = kernel_dir
+        .join("target")
+        .join(TARGET)
+        .join("release")
+        .join("kernel");
+    if !elf.exists() {
+        return Err(format!("kernel ELF not found at {}", elf.display()));
+    }
+
+    let images = root.join("images");
+    fs::create_dir_all(&images).map_err(|e| format!("create images/: {e}"))?;
+    let out_elf = images.join("kernel.elf");
+    let out_bin = images.join("kernel.bin");
+    fs::copy(&elf, &out_elf).map_err(|e| format!("copy kernel ELF: {e}"))?;
+
+    let objcopy = find_objcopy().ok_or("objcopy not found")?;
+    let mut strip = Command::new(objcopy);
+    strip
+        .arg("--strip-all")
+        .arg("-O")
+        .arg("binary")
+        .arg(&elf)
+        .arg(&out_bin);
+    run(strip, "objcopy")?;
+    println!("[build] {}", out_bin.display());
+    Ok((out_elf, out_bin))
+}
+
+fn qemu_command(kernel_bin: &Path, debug: bool) -> Result<Command, String> {
+    let root = root();
+    let firmware = root.join("firmware/rustsbi-prototyper-jump.bin");
+    if !firmware.exists() {
+        return Err(format!("missing firmware {}", firmware.display()));
+    }
+    let mut qemu = Command::new("qemu-system-riscv64");
+    qemu.arg("-machine")
+        .arg("virt")
+        .arg("-m")
+        .arg("256M")
+        .arg("-nographic")
+        .arg("-bios")
+        .arg(&firmware)
+        .arg("-device")
+        .arg(format!(
+            "loader,file={},addr={KERNEL_ADDR}",
+            kernel_bin.display()
+        ));
+    if debug {
+        qemu.arg("-s").arg("-S");
+    }
+    Ok(qemu)
+}
+
+fn run_qemu() -> Result<(), String> {
+    let (_, bin) = build_kernel()?;
+    let qemu = qemu_command(&bin, false)?;
+    println!("[run] launching QEMU (Ctrl-A X to quit)");
+    run(qemu, "qemu")
+}
+
+fn debug_qemu() -> Result<(), String> {
+    let (elf, bin) = build_kernel()?;
+    let qemu = qemu_command(&bin, true)?;
+    if TcpStream::connect_timeout(
+        &"127.0.0.1:1234".parse::<SocketAddr>().unwrap(),
+        Duration::from_millis(200),
+    )
+    .is_ok()
+    {
+        return Err("127.0.0.1:1234 is already in use; stop the old QEMU/debugger first".into());
+    }
+    println!("[debug] QEMU is waiting for GDB/LLDB on 127.0.0.1:1234");
+    println!(
+        "[debug] GDB:  gdb-multiarch -q {} -ex 'set architecture riscv:rv64' -ex 'target remote 127.0.0.1:1234'",
+        elf.display()
+    );
+    println!("[debug] or:   gdb-multiarch -q -x debug/gdb/qemu.gdb");
+    println!("[debug] LLDB: lldb -s debug/lldb/qemu.lldb");
+    println!("[debug] Zed:  F4 -> QEMU kernel (LLDB remote attach)");
+    println!("[debug] note: QEMU owns this terminal for serial output; use another terminal for the debugger");
+    println!("[debug] note: Ubuntu gdb lacks RISC-V support; use gdb-multiarch");
+    run(qemu, "qemu")
+}
+
+fn clean() -> Result<(), String> {
+    let root = root();
+    for dir in ["kernel/target", "user/target", "images"] {
+        let p = root.join(dir);
+        if p.exists() {
+            fs::remove_dir_all(&p).map_err(|e| format!("remove {}: {e}", p.display()))?;
+        }
+    }
+    if root.join("images").exists() {
+        let _ = fs::remove_dir_all(root.join("images"));
+    }
+    Ok(())
+}
+
+fn usage() {
+    eprintln!("usage: cargo xtask <doctor|build|run|debug|clean>");
+}
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("doctor") => doctor(),
+        Some("build") => build_kernel().map(|_| ()),
+        Some("run" | "qemu") => run_qemu(),
+        Some("debug") => debug_qemu(),
+        Some("clean") => clean(),
+        _ => {
+            usage();
+            process::exit(2);
+        }
+    };
+    if let Err(e) = result {
+        eprintln!("error: {e}");
+        process::exit(1);
+    }
+}

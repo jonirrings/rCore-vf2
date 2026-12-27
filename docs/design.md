@@ -1,0 +1,41 @@
+# 设计说明
+
+## 当前基线（lab0）
+
+- 内核入口 `kernel/src/entry.asm`：设置启动栈，调用 `rust_main`。
+- 链接脚本 `kernel/src/linker.ld`：入口 `0x80200000`，导出各段边界符号。
+- 控制台 `kernel/src/console.rs`：通过 `sbi::console_putchar` 输出。
+- SBI `kernel/src/sbi.rs`：
+  - 使用标准 SBI v0.2+ 调用约定
+  - DBCN 扩展写单字节
+  - SRST 扩展关机
+- 日志 `kernel/src/logging.rs`：`log` crate 的简单实现。
+- 构建 `xtask/src/main.rs`：构建内核 ELF 并转成 flat binary，调用 QEMU。
+- 固件 `firmware/rustsbi-prototyper-jump.bin`：RustSBI 0.4.1，jump 模式，跳转地址 `0x80200000`。
+
+## 后续目标结构
+
+随着实验推进逐步拆分，不预先创建空模块：
+
+```text
+kernel/src/
+├── main.rs
+├── entry.asm
+├── linker.ld
+├── arch/riscv64/    启动参数保存、trap、CSR、页表、上下文恢复
+├── platform/        FDT 解析、SBI 探测、控制台、定时器、关机、运行时平台选择
+├── drivers/         ramdisk、virtio-blk、后续 UART/PLIC/MMC
+├── mm/              地址空间、页分配器、保留区
+├── task/            任务/进程管理与调度
+├── fs/              easy-fs 与文件描述符
+├── syscall/         系统调用分发与实现
+└── sync/            自旋锁、睡眠锁等
+```
+
+## 关键设计决策
+
+- **单二进制**：不引入按板子切换的编译 feature 或 `#[path]` 板级文件；在 `platform` 里根据 DTB/SBI 能力做运行时选择。
+- **启动信息结构**：入口保存 `a0/a1`，解析 DTB 后形成统一的启动信息，包括内存区、保留区、initrd 区间、时间频率、启动 hart。
+- **initrd 即根文件系统**：easy-fs 镜像作为不透明块设备输入，不实现 Linux cpio 格式。
+- **内存窗口限制**：初期只管理内核后一段固定上限的内存，降低页表复杂度和避开 U-Boot 高端占用。
+- **调试优先**：保留符号和帧指针；关键入口和异常路径便于 GDB 断点。

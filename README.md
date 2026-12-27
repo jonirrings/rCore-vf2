@@ -1,0 +1,79 @@
+# rCore on QEMU and VisionFive 2
+
+自学 rCore-Tutorial 的工作区。目标是**同一份内核和根文件系统镜像**，在 QEMU 和 VisionFive 2 上经过不同的引导固件和不同的 DTB 都能启动：
+
+- QEMU：QEMU `virt` + RustSBI（M 模式）+ QEMU 生成的 DTB
+- VF2：板载 SPL + OpenSBI + U-Boot（FIT 引导）+ `jh7110-starfive-visionfive-2-v1.3b.dtb`
+
+真机调试先不展开，等 QEMU 上各章实验完成后再上板。真机硬件记录见 [docs/hardware/vf2-v1.3b.md](docs/hardware/vf2-v1.3b.md)。
+
+## 当前状态
+
+- `lab0` 基础设施已就绪：
+  - stable Rust 1.100.1 工具链，目标 `riscv64gc-unknown-none-elf`
+  - 最小内核可在 QEMU 10.2 + RustSBI Prototyper 0.4.1 上启动并输出 `[kernel] Hello, world!`
+  - 内核通过 SBI DBCN 输出、SBI SRST 关机
+  - `cargo xtask` 提供基础构建、运行、调试入口
+- 后续实验按 [docs/ROADMAP.md](docs/ROADMAP.md) 顺序推进。
+
+## 环境
+
+本机环境（2026-12）：
+
+- Ubuntu 26.04 x86_64
+- rustc / cargo 1.100.1（由 `rust-toolchain.toml` 固定）
+- QEMU 10.2.1
+- RustSBI Prototyper 0.4.1（从 `rustsbi` 仓库当前 main 构建的 jump 固件）
+
+```sh
+# 检查环境
+cargo xtask doctor
+
+# 构建内核，产物在 images/kernel.elf 和 images/kernel.bin
+cargo xtask build
+
+# 在 QEMU 运行
+cargo xtask run
+
+# 启动带 GDB stub 的 QEMU（默认 -s -S，等待 :1234）
+cargo xtask debug
+```
+
+## 目录结构
+
+```text
+.
+├── kernel/                 内核工程（独立 Cargo 项目）
+├── user/                   rCore 用户程序与用户库（初始上游快照，后续章节改造）
+├── easy-fs/                easy-fs 库（后续实现）
+├── easy-fs-fuse/           镜像打包工具（后续实现）
+├── firmware/               固定版本的 RustSBI QEMU 固件及来源说明
+├── xtask/                  宿主侧构建、运行、调试命令
+├── images/                 构建产物（git 忽略）
+├── debug/                  GDB 脚本与 OpenOCD 配置
+├── docs/
+│   ├── ROADMAP.md          课程与移植路线
+│   ├── PROGRESS.md         当前进度
+│   ├── boot-contract.md    QEMU/VF2 共用启动约定
+│   ├── portability.md      可移植性约束
+│   ├── debugging.md        调试总览
+│   ├── hardware/           VF2 实测记录
+│   ├── debug/              QEMU GDB 与 VF2 JTAG 操作说明
+│   └── labs/               各阶段实验说明
+└── tests/                  自动测试脚本与期望输出
+```
+
+## 基本约束
+
+1. 发布用的内核只有一个二进制，不允许按 QEMU/VF2 编译不同内核；板级差异在运行时根据 DTB 和 SBI 探测决定。
+2. 不写死内存起止地址、时钟频率、启动 hart、块设备类型和关机设备地址。
+3. 启动约定：入口在 `0x80200000`，`a0 = hartid`，`a1 = DTB 地址`，根文件系统镜像通过 DTB `/chosen` 传递。
+4. QEMU 专用路径必须有运行时条件或明确的回退，不能出现在共用启动路径里。
+5. 每完成一个里程碑打一个 git tag（`lab0`、`lab1`……）。
+
+## 调试
+
+- 命令行/Zed/RustRover 调试：见 [docs/debug/ide-debugging.md](docs/debug/ide-debugging.md)
+- QEMU GDB：见 [docs/debug/qemu-gdb.md](docs/debug/qemu-gdb.md)
+- VF2 串口与 FT2232H JTAG：见 [docs/debug/vf2-jtag.md](docs/debug/vf2-jtag.md)
+- 调试总览：见 [docs/debugging.md](docs/debugging.md)

@@ -1,0 +1,5 @@
+[toolchain]
+profile = "minimal"
+channel = "1.100.1"
+components = ["rust-src", "llvm-tools-preview", "rustfmt", "clippy"]
+targets = ["riscv64gc-unknown-none-elf"]

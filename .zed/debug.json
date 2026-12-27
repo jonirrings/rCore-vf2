@@ -1,0 +1,15 @@
+[
+  {
+    "label": "QEMU kernel (LLDB remote attach)",
+    "adapter": "CodeLLDB",
+    "request": "attach",
+    "targetCreateCommands": [
+      "target create $ZED_WORKTREE_ROOT/images/kernel.elf"
+    ],
+    "processCreateCommands": [
+      "gdb-remote 127.0.0.1:1234"
+    ],
+    "sourceLanguages": ["rust"],
+    "cwd": "$ZED_WORKTREE_ROOT"
+  }
+]
