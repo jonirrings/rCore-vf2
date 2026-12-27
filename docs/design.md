@@ -90,6 +90,14 @@
 - `loader`：应用不再内嵌内核，`load_elf_by_name` 从 easy-fs 读取到 64KB 静态缓冲区后按 ELF 加载；初始 shell 和 `exec` 都从根文件系统加载。
 - `shell`：新增 `ls` 和 `cat <file>` 内建命令；测试根文件为 `rootfs/test.txt`。
 
+## lab7 新增内容
+
+- **管道**：`scheduler.rs` 内固定 8 个管道对象，每个 4096 字节环形缓冲区，维护读写位置、字节数和读者/写者引用计数。进程 fd 表扩展为 `FdKind`（Empty/File/PipeRead/PipeWrite），最多 16 个 fd。
+- **阻塞与唤醒**：管道空且还有写者时 `read` 保存当前 TrapFrame、标记 `Blocked` 并切走，不推进 `sepc`，恢复后由用户重新执行 ecall；写入数据后唤醒读等待者，读出数据后唤醒写等待者；写者/读者全部关闭时返回 EOF/错误并唤醒对端。`wait_pipe`/`wait_write` 字段记录阻塞原因。
+- **fd 生命周期**：fork 复制 fd 并增加管道端点引用；close 减少引用，双端为 0 时释放管道；exec 清空并关闭旧 fd；进程退出时关闭全部 fd。
+- **信号**：进程保存 32 个信号处理函数、信号屏蔽字、pending 位图以及最多 4 层信号处理保存的 TrapFrame。`kill` 设置目标 pending 并唤醒阻塞目标；在系统调用/定时器陷入返回前 `deliver_signals` 取最小 pending 信号：处理函数为 0 默认终止，为 1 忽略，否则保存当前帧、设置 `sepc=handler`、`a0=信号号`；`sigreturn` 恢复保存帧和屏蔽字。`sigaction` 读写用户 `SignalAction`（handler 与 mask，16 字节布局），`sigprocmask` 设置屏蔽字。
+- **测试应用**：`pipetest`（双向管道字符串传递与 fork/wait）、`pipe_large`（3000 字节跨进程管道传输）、`signal`（用户处理函数 + sigreturn）。
+
 ## 后续目标结构
 
 随着实验推进逐步拆分，不预先创建空模块：

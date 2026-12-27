@@ -31,6 +31,7 @@ impl TrapFrame {
 
 const SYSCALL_OPENAT: usize = 56;
 const SYSCALL_CLOSE: usize = 57;
+const SYSCALL_PIPE: usize = 59;
 const SYSCALL_READ: usize = 63;
 const SYSCALL_WRITE: usize = 64;
 const SYSCALL_EXIT: usize = 93;
@@ -40,6 +41,10 @@ const SYSCALL_GETPID: usize = 172;
 const SYSCALL_FORK: usize = 220;
 const SYSCALL_EXEC: usize = 221;
 const SYSCALL_WAITPID: usize = 260;
+const SYSCALL_KILL: usize = 129;
+const SYSCALL_SIGACTION: usize = 134;
+const SYSCALL_SIGPROCMASK: usize = 135;
+const SYSCALL_SIGRETURN: usize = 139;
 const SYSCALL_LIST: usize = 500;
 
 global_asm!(r#"
@@ -295,6 +300,7 @@ fn handle_syscall(frame: &mut TrapFrame) {
         SYSCALL_READ => {
             if a2 == 0 || !paging::is_user_writable(a1, a2) {
                 frame.regs[10] = (-1isize) as usize;
+                frame.sepc += 4;
             } else if a0 == 0 {
                 if let Some(c) = crate::sbi::console_getchar() {
                     unsafe { (a1 as *mut u8).write_volatile(c) };
@@ -302,11 +308,17 @@ fn handle_syscall(frame: &mut TrapFrame) {
                 } else {
                     frame.regs[10] = 0;
                 }
+                frame.sepc += 4;
             } else {
                 let buf = unsafe { core::slice::from_raw_parts_mut(a1 as *mut u8, a2) };
-                frame.regs[10] = scheduler::read_fd_current(a0, buf) as usize;
+                match scheduler::read_fd_current(frame, a0, buf) {
+                    scheduler::IoResult::Done(n) => {
+                        frame.regs[10] = n as usize;
+                        frame.sepc += 4;
+                    }
+                    scheduler::IoResult::Blocked => return,
+                }
             }
-            frame.sepc += 4;
         }
         SYSCALL_OPENAT => {
             let mut path = [0u8; 64];
@@ -325,6 +337,28 @@ fn handle_syscall(frame: &mut TrapFrame) {
             frame.regs[10] = scheduler::close_current(a0) as usize;
             frame.sepc += 4;
         }
+        SYSCALL_PIPE => {
+            frame.regs[10] = scheduler::pipe_current(frame, a0) as usize;
+            frame.sepc += 4;
+        }
+        SYSCALL_KILL => {
+            frame.regs[10] = scheduler::kill_current(a0, a1) as usize;
+            frame.sepc += 4;
+        }
+        SYSCALL_SIGACTION => {
+            frame.regs[10] = scheduler::sigaction_current(a0, a1, a2) as usize;
+            frame.sepc += 4;
+        }
+        SYSCALL_SIGPROCMASK => {
+            frame.regs[10] = scheduler::sigprocmask_current(a0) as usize;
+            frame.sepc += 4;
+        }
+        SYSCALL_SIGRETURN => {
+            if !scheduler::sigreturn_current(frame) {
+                frame.regs[10] = (-1isize) as usize;
+                frame.sepc += 4;
+            }
+        }
         SYSCALL_LIST => {
             if !paging::is_user_writable(a0, a1) {
                 frame.regs[10] = (-1isize) as usize;
@@ -335,23 +369,37 @@ fn handle_syscall(frame: &mut TrapFrame) {
             frame.sepc += 4;
         }
         SYSCALL_WRITE => {
-            if a0 != 1 && a0 != 2 {
-                frame.regs[10] = (-1isize) as usize;
-            } else if !paging::is_user_mapped_range(a1, a2) {
-                crate::println!(
-                    "[kernel] invalid write buffer ptr={:#x} len={:#x}",
-                    a1,
-                    a2
-                );
-                frame.regs[10] = (-1isize) as usize;
-            } else {
-                let bytes = unsafe { core::slice::from_raw_parts(a1 as *const u8, a2) };
-                for &b in bytes {
-                    crate::sbi::console_putchar(b as usize);
+            if a0 == 1 || a0 == 2 {
+                if !paging::is_user_mapped_range(a1, a2) {
+                    crate::println!(
+                        "[kernel] invalid write buffer ptr={:#x} len={:#x}",
+                        a1,
+                        a2
+                    );
+                    frame.regs[10] = (-1isize) as usize;
+                } else {
+                    let bytes = unsafe { core::slice::from_raw_parts(a1 as *const u8, a2) };
+                    for &b in bytes {
+                        crate::sbi::console_putchar(b as usize);
+                    }
+                    frame.regs[10] = a2;
                 }
-                frame.regs[10] = a2;
+                frame.sepc += 4;
+            } else {
+                if !paging::is_user_mapped_range(a1, a2) {
+                    frame.regs[10] = (-1isize) as usize;
+                    frame.sepc += 4;
+                } else {
+                    let bytes = unsafe { core::slice::from_raw_parts(a1 as *const u8, a2) };
+                    match scheduler::write_fd_current(frame, a0, bytes) {
+                        scheduler::IoResult::Done(n) => {
+                            frame.regs[10] = n as usize;
+                            frame.sepc += 4;
+                        }
+                        scheduler::IoResult::Blocked => return,
+                    }
+                }
             }
-            frame.sepc += 4;
         }
         SYSCALL_EXIT => {
             scheduler::exit_current(frame, a0 as i32);
@@ -432,10 +480,12 @@ extern "C" fn trap_handler(frame: &mut TrapFrame, scause: usize, stval: usize) {
         // Supervisor timer interrupt: re-arm and preempt.
         timer::set_next_trigger();
         scheduler::schedule(frame);
+        scheduler::deliver_signals(frame);
         return;
     }
     if !interrupt && code == 8 {
         handle_syscall(frame);
+        scheduler::deliver_signals(frame);
         return;
     }
 

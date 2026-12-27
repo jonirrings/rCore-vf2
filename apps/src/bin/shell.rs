@@ -78,7 +78,7 @@ pub extern "C" fn _start() -> ! {
             break;
         }
         if cmd == "help" {
-            println!("commands: ls cat <file> hello power3 power5 power7 yield0 yield1 yield2 sleep bad_address bad_instruction bad_register exit");
+            println!("commands: ls cat <file> hello power3 power5 power7 yield0 yield1 yield2 sleep bad_address bad_instruction bad_register pipetest pipe_large signal exit");
             continue;
         }
         if cmd == "ls" {

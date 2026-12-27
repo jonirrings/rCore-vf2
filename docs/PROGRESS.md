@@ -23,12 +23,13 @@
 - [x] lab6：easy-fs 库与 easy-fs-fuse 打包工具、只读根文件系统 initrd
 - [x] lab6：DTB `/chosen` initrd 解析与保留、内存块设备、文件 fd 与 open/read/close
 - [x] lab6：shell `ls`/`cat`，应用 ELF 改由根文件系统加载
+- [x] lab7：管道与阻塞读/写唤醒、fd 引用计数、fork 继承与 close 回收
+- [x] lab7：用户信号 sigaction/kill/sigprocmask/sigreturn 与测试应用
 
 ## 待完成
 
 ### QEMU
 
-- [ ] lab7：进程间通信
 - [ ] lab8：并发与同步
 - [ ] QEMU 全章节自动测试
 
@@ -42,4 +43,4 @@
 
 ## 当前问题
 
-- 无。`lab6` 已通过 QEMU 自动测试（initrd easy-fs、ls/cat、从文件系统 exec）。
+- 无。`lab7` 已通过 QEMU 自动测试（管道、阻塞唤醒、信号处理）。

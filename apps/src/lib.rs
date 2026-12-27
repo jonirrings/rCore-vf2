@@ -121,3 +121,33 @@ pub fn open_cstr(path: &[u8]) -> isize {
 pub fn list_dir(buf: &mut [u8]) -> isize {
     syscall(SYSCALL_LIST, buf.as_mut_ptr() as usize, buf.len(), 0)
 }
+
+
+pub const SYSCALL_PIPE: usize = 59;
+pub const SYSCALL_KILL: usize = 129;
+pub const SYSCALL_SIGACTION: usize = 134;
+
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+pub struct SignalAction {
+    pub handler: usize,
+    pub mask: i32,
+}
+
+impl Default for SignalAction {
+    fn default() -> Self {
+        Self { handler: 0, mask: 0 }
+    }
+}
+
+pub fn pipe(fds: &mut [usize; 2]) -> isize {
+    syscall(SYSCALL_PIPE, fds.as_mut_ptr() as usize, 0, 0)
+}
+
+pub fn kill(pid: usize, signum: i32) -> isize {
+    syscall(SYSCALL_KILL, pid, signum as usize, 0)
+}
+
+pub fn sigaction(signum: usize, action: &SignalAction) -> isize {
+    syscall(SYSCALL_SIGACTION, signum, action as *const _ as usize, 0)
+}

@@ -103,6 +103,9 @@ const USER_APPS: &[&str] = &[
     "bad_address",
     "bad_instruction",
     "bad_register",
+    "pipetest",
+    "pipe_large",
+    "signal",
 ];
 
 fn build_user_app() -> Result<(), String> {
@@ -280,6 +283,9 @@ fn test_qemu() -> Result<(), String> {
         "bad_register",
         "ls",
         "cat test.txt",
+        "pipetest",
+        "pipe_large",
+        "signal",
         "exit",
     ];
     std::thread::sleep(Duration::from_millis(300));
@@ -305,6 +311,10 @@ fn test_qemu() -> Result<(), String> {
         "[kernel] easy-fs: mounted initrd",
         "[kernel] reserved: initrd",
         "hello from easy-fs initrd!",
+        "pipetest passed!",
+        "pipe_large_test passed!",
+        "user signal handler called",
+        "signal test passed!",
         "test.txt",
         "[kernel] init process: pid 1 (shell",
         "Test write A OK!",
@@ -325,7 +335,7 @@ fn test_qemu() -> Result<(), String> {
             return Err(format!("expected output missing: {needle}"));
         }
     }
-    println!("[test] lab6 output checks passed");
+    println!("[test] lab7 output checks passed");
     Ok(())
 }
 

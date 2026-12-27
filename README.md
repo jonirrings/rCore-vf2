@@ -46,6 +46,11 @@
   - 新增 `fs.rs` 和内存块设备 `RamDisk`，挂载根文件系统并打印文件列表
   - 新增 `openat(56)`、`close(57)`、文件 `read(63)`、目录列表（自定义 500）；`write` 仅支持控制台 fd
   - shell 支持 `ls`、`cat <file>`；`exec` 改为按名称从根文件系统加载 ELF，不再内嵌应用表
+- `lab7` 已完成：
+  - 管道对象（512 字节块之外的 4096 字节环形缓冲区）、`pipe(59)`、阻塞读/写与唤醒、fd 引用计数
+  - fork 继承管道端点并增加引用，close/exit/exec 正确减少引用并唤醒对端
+  - 信号：`kill(129)`、`sigaction(134)`、`sigprocmask(135)`、`sigreturn(139)`，支持用户态信号处理函数和默认终止
+  - 新增测试应用 `pipetest`、`pipe_large`、`signal`
 - 后续实验按 [docs/ROADMAP.md](docs/ROADMAP.md) 顺序推进。
 
 ## 环境
@@ -67,7 +72,7 @@ cargo xtask build
 # 在 QEMU 运行
 cargo xtask run
 
-# 自动跑当前（lab6）输出检查（通过 QEMU stdin 向 shell 输入命令）
+# 自动跑当前（lab7）输出检查（通过 QEMU stdin 向 shell 输入命令）
 cargo xtask test
 
 # 启动带 GDB stub 的 QEMU（默认 -s -S，等待 :1234）
