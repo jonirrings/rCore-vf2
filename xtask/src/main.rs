@@ -91,41 +91,52 @@ fn which(program: &str) -> Result<PathBuf, ()> {
     Err(())
 }
 
-fn build_user_app() -> Result<PathBuf, String> {
+const USER_APPS: &[&str] = &[
+    "hello",
+    "power3",
+    "power5",
+    "power7",
+    "bad_address",
+    "bad_instruction",
+    "bad_register",
+];
+
+fn build_user_app() -> Result<(), String> {
     let root = root();
     let apps_dir = root.join("apps");
     let mut build = Command::new("cargo");
     build
         .arg("build")
         .arg("--release")
-        .arg("--bin")
-        .arg("hello")
+        .arg("--bins")
         .current_dir(&apps_dir)
         .env_remove("RUSTC_WRAPPER");
-    run(build, "user app build")?;
+    run(build, "user apps build")?;
 
-    let elf = apps_dir
-        .join("target")
-        .join(TARGET)
-        .join("release")
-        .join("hello");
-    if !elf.exists() {
-        return Err(format!("user ELF not found at {}", elf.display()));
-    }
-    let images = root.join("images");
-    fs::create_dir_all(&images).map_err(|e| format!("create images/: {e}"))?;
-    let out = images.join("hello.bin");
+    let images = root.join("images/apps");
+    fs::create_dir_all(&images).map_err(|e| format!("create images/apps: {e}"))?;
     let objcopy = find_objcopy().ok_or("objcopy not found")?;
-    let mut strip = Command::new(objcopy);
-    strip
-        .arg("--strip-all")
-        .arg("-O")
-        .arg("binary")
-        .arg(&elf)
-        .arg(&out);
-    run(strip, "objcopy user app")?;
-    println!("[build] {}", out.display());
-    Ok(out)
+    for name in USER_APPS {
+        let elf = apps_dir
+            .join("target")
+            .join(TARGET)
+            .join("release")
+            .join(name);
+        if !elf.exists() {
+            return Err(format!("user ELF not found at {}", elf.display()));
+        }
+        let out = images.join(format!("{name}.bin"));
+        let mut strip = Command::new(&objcopy);
+        strip
+            .arg("--strip-all")
+            .arg("-O")
+            .arg("binary")
+            .arg(&elf)
+            .arg(&out);
+        run(strip, &format!("objcopy {name}"))?;
+        println!("[build] {}", out.display());
+    }
+    Ok(())
 }
 
 fn build_kernel() -> Result<(PathBuf, PathBuf), String> {
@@ -244,13 +255,19 @@ fn test_qemu() -> Result<(), String> {
         "compatible:",
         "timebase-frequency:",
         "boot hart:",
-        "user app exited with code 0",
+        "Test power3 OK!",
+        "Test power5 OK!",
+        "Test power7 OK!",
+        "app bad_address terminated with code -1",
+        "app bad_instruction terminated with code -1",
+        "app bad_register terminated with code -1",
+        "[kernel] batch complete",
     ] {
         if !stdout.contains(needle) {
             return Err(format!("expected output missing: {needle}"));
         }
     }
-    println!("[test] lab1 output checks passed");
+    println!("[test] lab2 output checks passed");
     Ok(())
 }
 

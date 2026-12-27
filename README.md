@@ -19,6 +19,10 @@
   - SBI Base/TIME/DBCN/SRST 扩展探测
   - `apps/` 最小用户程序构建、嵌入内核并在 U 模式执行、通过系统调用输出和退出
   - `cargo xtask test` 自动检查启动日志和用户程序输出
+- `lab2` 已完成：
+  - 多用户应用按批处理顺序运行，内核上下文在进入用户态前保存、应用退出后恢复
+  - 用户异常不再让内核 panic，而是打印 `scause`/`stval`/`sepc` 并终止当前应用，继续后续应用
+  - 覆盖 hello、power3/5/7 和三个异常应用（非法地址、非法指令、读取特权 CSR）
 - 后续实验按 [docs/ROADMAP.md](docs/ROADMAP.md) 顺序推进。
 
 ## 环境
@@ -40,7 +44,7 @@ cargo xtask build
 # 在 QEMU 运行
 cargo xtask run
 
-# 自动跑 lab1 输出检查
+# 自动跑当前（lab2）输出检查
 cargo xtask test
 
 # 启动带 GDB stub 的 QEMU（默认 -s -S，等待 :1234）

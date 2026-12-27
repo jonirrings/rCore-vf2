@@ -1,4 +1,4 @@
-//! User-mode entry, trap entry and minimal lab1 system calls.
+//! User-mode entry, trap entry, context switch and lab2 system calls.
 
 use core::arch::{asm, global_asm};
 
@@ -16,11 +16,10 @@ pub struct TrapFrame {
 const SYSCALL_WRITE: usize = 64;
 const SYSCALL_EXIT: usize = 93;
 
-const USER_APP_BASE: usize = 0x8040_0000;
-const USER_STACK_TOP: usize = 0x8080_0000;
-const USER_MAX_SIZE: usize = USER_STACK_TOP - USER_APP_BASE - 0x10000;
-
-static USER_APP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hello.bin"));
+/// Fixed temporary user program base (lab4 will replace this with paging).
+pub const USER_APP_BASE: usize = 0x8040_0000;
+/// Fixed temporary user stack top.
+pub const USER_STACK_TOP: usize = 0x8080_0000;
 
 global_asm!(r#"
 .section .text
@@ -123,7 +122,63 @@ trap_stack_top:
 extern "C" {
     fn trap_entry();
     fn trap_stack_top();
+    fn kernel_enter_user(entry: usize, user_sp: usize, trap_sp: usize) -> usize;
+    fn kernel_resume_from_user(code: usize) -> !;
 }
+
+#[no_mangle]
+static mut KERNEL_CTX: [usize; 14] = [0; 14];
+
+global_asm!(r#"
+.section .text
+.align 4
+.global kernel_enter_user
+kernel_enter_user:
+    # a0 = user entry, a1 = user sp, a2 = trap stack top
+    la t0, KERNEL_CTX
+    sd ra, 0(t0)
+    sd sp, 8(t0)
+    sd s0, 16(t0)
+    sd s1, 24(t0)
+    sd s2, 32(t0)
+    sd s3, 40(t0)
+    sd s4, 48(t0)
+    sd s5, 56(t0)
+    sd s6, 64(t0)
+    sd s7, 72(t0)
+    sd s8, 80(t0)
+    sd s9, 88(t0)
+    sd s10, 96(t0)
+    sd s11, 104(t0)
+    csrw sepc, a0
+    csrw sscratch, a2
+    li t1, 0x122
+    csrc sstatus, t1
+    mv sp, a1
+    sret
+
+.global kernel_resume_from_user
+kernel_resume_from_user:
+    # a0 = exit code returned to the caller of kernel_enter_user
+    la t0, KERNEL_CTX
+    ld ra, 0(t0)
+    ld sp, 8(t0)
+    ld s0, 16(t0)
+    ld s1, 24(t0)
+    ld s2, 32(t0)
+    ld s3, 40(t0)
+    ld s4, 48(t0)
+    ld s5, 56(t0)
+    ld s6, 64(t0)
+    ld s7, 72(t0)
+    ld s8, 80(t0)
+    ld s9, 88(t0)
+    ld s10, 96(t0)
+    ld s11, 104(t0)
+    la t1, trap_stack_top
+    csrw sscratch, t1
+    ret
+"#);
 
 fn setup_trap_vector() {
     let entry = trap_entry as *const () as usize;
@@ -136,47 +191,12 @@ fn setup_trap_vector() {
     }
 }
 
-fn enter_user(entry: usize, stack_top: usize) -> ! {
-    unsafe {
-        asm!(
-            "csrw sepc, {entry}",
-            "csrw sscratch, {trap_stack}",
-            // Clear SPP, SPIE and SIE: sret enters U-mode with interrupts off.
-            "li t0, 0x122",
-            "csrc sstatus, t0",
-            "mv sp, {user_sp}",
-            "sret",
-            entry = in(reg) entry,
-            user_sp = in(reg) stack_top,
-            trap_stack = in(reg) trap_stack_top as *const () as usize,
-            options(noreturn)
-        );
-    }
-}
-
-/// Copy the embedded user program to its fixed address and enter U-mode.
-pub fn run_user_app() -> ! {
-    let len = USER_APP.len();
-    if len > USER_MAX_SIZE {
-        crate::println!(
-            "[kernel] user app too large: {:#x} > {:#x}",
-            len,
-            USER_MAX_SIZE
-        );
-        crate::sbi::shutdown();
-    }
-    crate::println!(
-        "[kernel] loading user app: {:#x} bytes at {:#x}, stack top {:#x}",
-        len,
-        USER_APP_BASE,
-        USER_STACK_TOP
-    );
-    unsafe {
-        core::ptr::copy_nonoverlapping(USER_APP.as_ptr(), USER_APP_BASE as *mut u8, len);
-        asm!("fence.i", options(nostack, preserves_flags));
-    }
+/// Run one user app from `entry` with stack `stack_top`; return its exit code.
+pub fn run_user(entry: usize, stack_top: usize) -> i32 {
     setup_trap_vector();
-    enter_user(USER_APP_BASE, USER_STACK_TOP);
+    let trap_sp = trap_stack_top as *const () as usize;
+    let code = unsafe { kernel_enter_user(entry, stack_top, trap_sp) };
+    code as i32
 }
 
 fn handle_syscall(frame: &mut TrapFrame) {
@@ -200,25 +220,44 @@ fn handle_syscall(frame: &mut TrapFrame) {
                     len
                 );
                 frame.regs[10] = (-1isize) as usize;
+                frame.sepc += 4;
                 return;
             }
             let bytes = unsafe { core::slice::from_raw_parts(ptr as *const u8, len) };
             for &b in bytes {
                 crate::sbi::console_putchar(b as usize);
             }
-            let _ = a0; // fd is accepted for fd 1/2 in this minimal lab
+            let _ = a0;
             frame.regs[10] = len;
             frame.sepc += 4;
         }
         SYSCALL_EXIT => {
-            crate::println!("[kernel] user app exited with code {}", a0 as i32);
-            crate::sbi::shutdown();
+            unsafe { kernel_resume_from_user(a0) };
         }
         other => {
             crate::println!("[kernel] unsupported syscall {}", other);
             frame.regs[10] = (-2isize) as usize;
             frame.sepc += 4;
         }
+    }
+}
+
+fn cause_name(code: usize) -> &'static str {
+    match code {
+        0 => "instruction address misaligned",
+        1 => "instruction access fault",
+        2 => "illegal instruction",
+        3 => "breakpoint",
+        4 => "load address misaligned",
+        5 => "load access fault",
+        6 => "store/AMO address misaligned",
+        7 => "store/AMO access fault",
+        8 => "environment call from U-mode",
+        9 => "environment call from S-mode",
+        12 => "instruction page fault",
+        13 => "load page fault",
+        15 => "store/AMO page fault",
+        _ => "unknown exception",
     }
 }
 
@@ -230,9 +269,23 @@ extern "C" fn trap_handler(frame: &mut TrapFrame, scause: usize, stval: usize) {
         handle_syscall(frame);
         return;
     }
+
+    let from_user = (frame.sstatus & (1usize << 8)) == 0;
+    if from_user && !interrupt {
+        crate::println!(
+            "[kernel] user fault: {} (code={}), stval={:#x}, sepc={:#x}",
+            cause_name(code),
+            code,
+            stval,
+            frame.sepc
+        );
+        unsafe { kernel_resume_from_user((-1isize) as usize) };
+    }
+
     crate::println!(
-        "[kernel] unhandled trap: interrupt={} code={} stval={:#x} sepc={:#x}",
+        "[kernel] kernel panic: interrupt={} {} (code={}), stval={:#x}, sepc={:#x}",
         interrupt,
+        cause_name(code),
         code,
         stval,
         frame.sepc

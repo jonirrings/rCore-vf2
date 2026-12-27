@@ -24,6 +24,22 @@
 
 注意：lab1 的用户程序地址和栈顶仍是教学用固定布局（`0x80400000`/`0x80800000`），后续有地址空间后再改为页表映射；DTB 内存解析已经为后续动态内存管理打基础。
 
+## lab2 新增内容
+
+- `apps/src/lib.rs`：用户程序共享最小运行库，提供 `syscall`、`write`、`exit`、格式化输出宏和 panic 处理。
+- `apps/src/bin/`：批处理测试应用：`hello`、`power3`、`power5`、`power7`、`bad_address`、`bad_instruction`、`bad_register`。
+- 所有应用的 `_start` 放在 `.text.entry`，保证加载地址 `0x80400000` 是入口。
+- `kernel/build.rs`：按固定顺序复制并生成 `APPS: &[(&str, &[u8])]` 内嵌表。
+- `kernel/src/batch.rs`：顺序加载应用、清理临时用户区、调用 `trap::run_user`，打印每个应用的退出码，最后汇总并关机。
+- `kernel/src/trap.rs`：
+  - `kernel_enter_user` 保存内核 `ra/sp/s0-s11` 到 `KERNEL_CTX`，设置 `sepc`/`sscratch`/`sstatus` 后 `sret` 进入 U 模式。
+  - `kernel_resume_from_user(code)` 恢复内核栈和 callee-saved 寄存器，把退出码作为返回值交回批处理循环，并恢复 `sscratch` 指向陷入栈顶。
+  - 用户陷入入口保存完整 32 个通用寄存器及 `sepc`/`sstatus`；用户系统调用 `write(64)`、`exit(93)`。
+  - 用户异常（非法地址、非法指令等）输出原因、`stval`、`sepc`，终止当前应用并继续批处理；S 模式异常打印内核 panic 并关机。
+- 目前尚无页表，因此 trap 直接使用 `stvec`，`scause=8`（U 模式 ecall）和 `sstatus.SPP` 区分用户/内核陷入；trampoline 与页表在 lab4 引入。
+
+已知边界：应用加载区和栈仍是固定教学地址；`write` 只允许访问用户区 `[0x80400000, 0x80800000)`。
+
 ## 后续目标结构
 
 随着实验推进逐步拆分，不预先创建空模块：

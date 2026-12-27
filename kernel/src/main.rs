@@ -1,4 +1,4 @@
-//! Kernel entry and lab1 platform bring-up.
+//! Kernel entry, lab1 platform bring-up and lab2 batch bring-up.
 
 #![deny(missing_docs)]
 #![deny(warnings)]
@@ -9,6 +9,7 @@ use core::arch::global_asm;
 
 #[macro_use]
 mod console;
+mod batch;
 mod lang_items;
 mod logging;
 mod platform;
@@ -65,5 +66,5 @@ pub extern "C" fn rust_main(hart_id: usize, dtb_addr: usize) -> ! {
         caps.srst
     );
 
-    trap::run_user_app();
+    batch::run_all();
 }
