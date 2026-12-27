@@ -32,16 +32,19 @@
 
 ### QEMU
 
-- [ ] QEMU 全章节自动测试
+- [x] QEMU 全章节自动测试
 
 ### VF2
 
-- [ ] v1.3b DTB 固定进仓库
-- [ ] FIT 打包脚本（同一份 kernel/initramfs）
-- [ ] U-Boot 手动加载测试
-- [ ] FT2232H + OpenOCD 调试
+- [x] v1.3b DTB 固定进仓库（`dtbs/`）
+- [x] FIT 打包脚本（`cargo xtask package-vf2`，同一份 kernel/initramfs）
+- [x] U-Boot 手动加载测试（mmc 0:1、0x48000000、bootm）
+- [x] 同一 kernel/initramfs 在 VF2 进入 shell 并运行 threads/mutex/semaphore/condvar/pipetest/signal
+- [x] UART0 经 FT2232H channel B（/dev/ttyUSB1）收发正常
+- [x] FT2232H channel A JTAG TAP/DTM 识别（两个 TAP，第二个为 DTM，5 harts）
+- [x] GDB 在 U-Boot `bootm` 前设内核入口硬件断点（`0x80200000`）并验证入口寄存器
 - [ ] 串口/PLIC 等可选驱动
 
 ## 当前问题
 
-- 无。`lab8` 已通过 QEMU 自动测试（线程、互斥锁、信号量、条件变量）；QEMU 阶段全部实验完成，下一步进入 VF2 阶段。
+- QEMU `lab0`–`lab8` 全部通过；VF2 已跑通同一 kernel/initramfs 的 U-Boot FIT 启动、多任务/文件系统/管道/信号测试，并已识别 JTAG DTM（5 harts）。JTAG 内核入口断点调试也已完成。

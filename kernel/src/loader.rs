@@ -137,5 +137,10 @@ pub fn load_elf(elf: &[u8]) -> Result<LoadedApp, &'static str> {
             return Err("failed to map user stack");
         }
     }
+    // U74 I-cache is not coherent with data writes: flush instruction cache
+    // before returning to user mode on real hardware.
+    unsafe {
+        core::arch::asm!("fence.i", options(nostack, preserves_flags));
+    }
     Ok(LoadedApp { entry, root })
 }

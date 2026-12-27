@@ -262,6 +262,11 @@ pub fn clone_user_space(src_root: usize) -> Option<usize> {
         free_user_space(new_root);
         return None;
     }
+    // Fork copied executable pages into new physical frames; U74 needs an
+    // instruction-cache flush before the child executes them.
+    unsafe {
+        core::arch::asm!("fence.i", options(nostack, preserves_flags));
+    }
     Some(new_root)
 }
 

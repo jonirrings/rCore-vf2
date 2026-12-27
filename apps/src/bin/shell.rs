@@ -18,12 +18,9 @@ fn read_line(buf: &mut [u8]) -> usize {
         let ret = lab_apps::syscall(SYSCALL_READ, 0, c.as_mut_ptr() as usize, 1);
         if ret == 1 {
             let b = c[0];
-            if b == b'\n' {
+            if b == b'\n' || b == b'\r' {
                 println!("");
                 break;
-            }
-            if b == b'\r' {
-                continue;
             }
             if b == 8 || b == 127 {
                 if len > 0 {

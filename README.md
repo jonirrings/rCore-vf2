@@ -56,7 +56,12 @@
   - `thread_create(460)`、`waittid(462)`、`gettid(178)`；线程退出后由创建者回收
   - 互斥锁 `mutex_create/lock/unlock`（阻塞等待与唤醒）、信号量 `semaphore_create/up/down`、条件变量 `condvar_create/wait/signal`（释放/重新获取互斥锁）
   - 新增 `threads`、`mutex`、`semaphore`、`condvar` 测试应用；单核基线
-- QEMU 阶段 `lab0`–`lab8` 全部完成，下一步准备 VF2 上板。
+- QEMU 阶段 `lab0`–`lab8` 全部完成。
+- VF2 阶段（进行中）：
+  - `cargo xtask package-vf2` 打包同一份 kernel/initramfs + v1.3b DTB 为 FIT
+  - 已通过 U-Boot `load` + `bootm` 在 VF2 进入 rCore shell，实测文件系统、线程、同步、管道、信号
+  - 真机修复 U74 I-cache（`fence.i`）与 SBI SRST reboot 回退
+  - FT2232H JTAG 已验证：双 TAP、DTM、5 个 hart；在 U-Boot `bootm` 前设 `0x80200000` 硬件断点并读到入口 `pc/a0/a1/satp`（`debug/openocd/vf2.cfg`）
 
 ## 环境
 

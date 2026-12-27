@@ -54,3 +54,20 @@
 - 当前方案使用 U-Boot + OpenSBI + FIT，不使用 oreboot。
 - 内核统一加载到 `0x80200000`，不需要改链接地址到 `0x40200000`。
 - 但该文档中的 JH7110 外设地址、JTAG/OpenOCD 注意事项和 UART 细节仍有参考价值。
+
+
+## 实测启动记录（2026-12）
+
+- 通过 U-Boot 2025.10 手动加载验证：
+  - eMMC 为 `mmc 0`，p1 vfat 挂载 `/boot/efi`
+  - FIT 放置于 `/boot/efi/rcore-vf2.itb`
+  - U-Boot 命令：`load mmc 0:1 0x48000000 rcore-vf2.itb`、`bootm 0x48000000`
+  - FIT 中 kernel `load=entry=0x80200000`，DTB 为 v1.3b，ramdisk 为同一份 `initramfs.img`
+  - U-Boot 将 ramdisk 放在 `0xfe6cb000..0xfe701e00`、DTB 放在 `0xfe6be000`，写入 `/chosen` initrd 属性
+  - 本次 U-Boot 在 hart 2 启动内核，`a0=2`；`/chosen/boot-hartid` 也是 U-Boot 动态写入的 2，内核按传入值运行
+  - 内核打印 `memory: 0x40000000..0x240000000 (8192 MiB)`、`timebase-frequency: 4000000 Hz`、`timer: 100 Hz, interval 40000 ticks`
+  - 成功挂载 initrd 的 easy-fs 并进入 rCore shell
+- 真机 U74 上发现并修复两处指令缓存一致性问题：ELF 首次加载后和 fork 克隆用户页后都需要 `fence.i`，否则会执行旧指令导致 user fault。
+- VF2 OpenSBI 不支持 SBI SRST `shutdown`（reset_type=0）关机；内核增加 `reset_type=1/2` cold/warm reboot 回退后，shell `exit` 会触发整板重启并回到 U-Boot/Ubuntu。
+- Ubuntu 的 `reboot` 命令本身工作正常；断电/重置后默认仍启动 Ubuntu，不修改默认启动项。
+- VF2 实测通过：`cat test.txt`、`hello`、`threads`、`mutex`、`semaphore`、`condvar`、`pipetest`、`signal`；`exit` 触发重启。

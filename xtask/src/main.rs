@@ -351,6 +351,37 @@ fn test_qemu() -> Result<(), String> {
     Ok(())
 }
 
+fn package_vf2() -> Result<(), String> {
+    let (_, kernel_bin, initrd) = build_kernel()?;
+    let root = root();
+    let dtb = root.join("dtbs/jh7110-starfive-visionfive-2-v1.3b.dtb");
+    if !dtb.exists() {
+        return Err(format!("missing VF2 DTB {}", dtb.display()));
+    }
+    let its = root.join("images/rcore-vf2.its");
+    let content = format!(
+        "/dts-v1/;\n/ {{\n    description = \"rCore VF2\";\n    #address-cells = <1>;\n    images {{\n        kernel {{\n            data = /incbin/(\"{}\");\n            type = \"kernel\";\n            arch = \"riscv\";\n            os = \"linux\";\n            compression = \"none\";\n            load = <0x80200000>;\n            entry = <0x80200000>;\n            hash {{ algo = \"sha256\"; }};\n        }};\n        fdt {{\n            data = /incbin/(\"{}\");\n            type = \"flat_dt\";\n            arch = \"riscv\";\n            compression = \"none\";\n            hash {{ algo = \"sha256\"; }};\n        }};\n        ramdisk {{\n            data = /incbin/(\"{}\");\n            type = \"ramdisk\";\n            arch = \"riscv\";\n            os = \"linux\";\n            compression = \"none\";\n            hash {{ algo = \"sha256\"; }};\n        }};\n    }};\n    configurations {{\n        default = \"conf-1\";\n        conf-1 {{\n            description = \"rCore kernel with initramfs\";\n            kernel = \"kernel\";\n            fdt = \"fdt\";\n            ramdisk = \"ramdisk\";\n        }};\n    }};\n}};\n",
+        kernel_bin.display(),
+        dtb.display(),
+        initrd.display()
+    );
+    fs::write(&its, content).map_err(|e| format!("write {}: {e}", its.display()))?;
+    let out = root.join("images/rcore-vf2.itb");
+    let mut mk = Command::new("mkimage");
+    mk.arg("-f").arg(&its).arg(&out);
+    run(mk, "mkimage")?;
+    let mut sha = Command::new("sha256sum");
+    sha.arg(&kernel_bin).arg(&initrd).arg(&dtb).arg(&out);
+    let status = sha
+        .status()
+        .map_err(|e| format!("failed to start sha256sum: {e}"))?;
+    if !status.success() {
+        return Err("sha256sum failed".into());
+    }
+    println!("[build] {}", out.display());
+    Ok(())
+}
+
 fn clean() -> Result<(), String> {
     let root = root();
     for dir in ["kernel/target", "user/target", "apps/target", "easy-fs-fuse/target", "images"] {
@@ -366,7 +397,7 @@ fn clean() -> Result<(), String> {
 }
 
 fn usage() {
-    eprintln!("usage: cargo xtask <doctor|build|run|debug|test|clean>");
+    eprintln!("usage: cargo xtask <doctor|build|run|debug|test|package-vf2|clean>");
 }
 
 fn main() {
@@ -377,6 +408,7 @@ fn main() {
         Some("run" | "qemu") => run_qemu(),
         Some("debug") => debug_qemu(),
         Some("test") => test_qemu(),
+        Some("package-vf2") => package_vf2(),
         Some("clean") => clean(),
         _ => {
             usage();

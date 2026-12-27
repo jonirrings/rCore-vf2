@@ -16,6 +16,10 @@ const EID_TIME: usize = 0x5449_4d45;
 const EID_SRST: usize = 0x5352_5354;
 const EID_DBCN: usize = 0x4442_434e;
 const FID_RESET: usize = 0;
+const RESET_TYPE_SHUTDOWN: usize = 0;
+const RESET_TYPE_COLD_REBOOT: usize = 1;
+const RESET_TYPE_WARM_REBOOT: usize = 2;
+const RESET_REASON_NONE: usize = 0;
 const FID_CONSOLE_WRITE_BYTE: usize = 2;
 
 const EID_LEGACY_SET_TIMER: usize = 0x00;
@@ -155,17 +159,42 @@ pub fn set_timer(stime: usize) -> isize {
     }
 }
 
-/// Request a system shutdown through SBI SRST, falling back to a halt loop.
+/// Request a system reset through SBI SRST (cold reboot, then warm reboot).
+pub fn reboot() -> bool {
+    if !HAS_SRST.load(Ordering::Relaxed) {
+        return false;
+    }
+    for reset_type in [RESET_TYPE_COLD_REBOOT, RESET_TYPE_WARM_REBOOT] {
+        let (err, _) = sbi_call(EID_SRST, FID_RESET, reset_type, RESET_REASON_NONE);
+        if err == 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Request a system shutdown through SBI SRST, falling back to reboot and halt.
 pub fn shutdown() -> ! {
     if HAS_SRST.load(Ordering::Relaxed) {
-        let (err, _) = sbi_call(EID_SRST, FID_RESET, 0, 0);
+        let (err, _) = sbi_call(
+            EID_SRST,
+            FID_RESET,
+            RESET_TYPE_SHUTDOWN,
+            RESET_REASON_NONE,
+        );
         if err == 0 {
             loop {
                 unsafe { asm!("wfi", options(nomem, nostack, preserves_flags)) };
             }
         }
+        if reboot() {
+            crate::println!("[kernel] SBI shutdown unsupported, requested reboot");
+            loop {
+                unsafe { asm!("wfi", options(nomem, nostack, preserves_flags)) };
+            }
+        }
     }
-    crate::println!("[kernel] SBI shutdown unavailable, halted");
+    crate::println!("[kernel] SBI shutdown/reboot unavailable, halted");
     loop {
         unsafe { asm!("wfi", options(nomem, nostack, preserves_flags)) };
     }
