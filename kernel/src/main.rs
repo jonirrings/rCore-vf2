@@ -1,4 +1,4 @@
-//! Kernel entry, lab1 platform bring-up and lab2 batch bring-up.
+//! Kernel entry, platform discovery and lab3 multitasking bring-up.
 
 #![deny(missing_docs)]
 #![deny(warnings)]
@@ -9,14 +9,17 @@ use core::arch::global_asm;
 
 #[macro_use]
 mod console;
-mod batch;
+mod config;
 mod lang_items;
 mod logging;
 mod platform;
 mod sbi;
+mod scheduler;
 mod trap;
 
 global_asm!(include_str!("entry.asm"));
+
+include!(concat!(env!("OUT_DIR"), "/apps.rs"));
 
 /// Clear the BSS segment.
 pub fn clear_bss() {
@@ -53,6 +56,7 @@ pub extern "C" fn rust_main(hart_id: usize, dtb_addr: usize) -> ! {
         fdt.memory_size / (1024 * 1024)
     );
     println!("[kernel] timebase-frequency: {} Hz", fdt.timebase_frequency);
+    platform::timer::init(fdt.timebase_frequency);
     match fdt.chosen_boot_hart {
         Some(h) => println!("[kernel] chosen boot-hartid: {}", h),
         None => println!("[kernel] chosen boot-hartid: <absent>"),
@@ -66,5 +70,5 @@ pub extern "C" fn rust_main(hart_id: usize, dtb_addr: usize) -> ! {
         caps.srst
     );
 
-    batch::run_all();
+    scheduler::run_all(APPS);
 }

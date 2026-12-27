@@ -71,3 +71,31 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     let _ = w.write_fmt(format_args!("[user] panic: {}\n", info));
     exit(127);
 }
+
+pub const SYSCALL_YIELD: usize = 124;
+pub const SYSCALL_GETTIMEOFDAY: usize = 169;
+
+pub fn yield_() {
+    syscall(SYSCALL_YIELD, 0, 0, 0);
+}
+
+#[repr(C)]
+pub struct TimeVal {
+    pub sec: usize,
+    pub usec: usize,
+}
+
+pub fn get_time_ms() -> isize {
+    let mut tv = TimeVal { sec: 0, usec: 0 };
+    let ret = syscall(
+        SYSCALL_GETTIMEOFDAY,
+        &mut tv as *mut TimeVal as usize,
+        0,
+        0,
+    );
+    if ret == 0 {
+        ((tv.sec & 0xffff) * 1000 + tv.usec / 1000) as isize
+    } else {
+        -1
+    }
+}

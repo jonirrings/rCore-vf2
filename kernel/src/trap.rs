@@ -1,9 +1,14 @@
-//! User-mode entry, trap entry, context switch and lab2 system calls.
+//! User-mode trap entry, task context restore and lab3 system calls.
 
 use core::arch::{asm, global_asm};
 
+use crate::config::{USER_BASE, USER_END};
+use crate::platform::timer;
+use crate::scheduler;
+
 /// Saved user register state, matching the layout in `trap_entry`.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct TrapFrame {
     /// x0..x31; slot 2 holds the user stack pointer.
     pub regs: [usize; 32],
@@ -13,13 +18,21 @@ pub struct TrapFrame {
     pub sstatus: usize,
 }
 
+impl TrapFrame {
+    /// All-zero trap frame.
+    pub const fn zero() -> Self {
+        Self {
+            regs: [0; 32],
+            sepc: 0,
+            sstatus: 0,
+        }
+    }
+}
+
 const SYSCALL_WRITE: usize = 64;
 const SYSCALL_EXIT: usize = 93;
-
-/// Fixed temporary user program base (lab4 will replace this with paging).
-pub const USER_APP_BASE: usize = 0x8040_0000;
-/// Fixed temporary user stack top.
-pub const USER_STACK_TOP: usize = 0x8080_0000;
+const SYSCALL_YIELD: usize = 124;
+const SYSCALL_GETTIMEOFDAY: usize = 169;
 
 global_asm!(r#"
 .section .text
@@ -109,32 +122,52 @@ trap_entry:
     ld sp, 16(sp)
     sret
 
-.section .bss.stack
-.balign 16
-.global trap_stack_lower_bound
-trap_stack_lower_bound:
-    .space 4096 * 16
-.balign 16
-.global trap_stack_top
-trap_stack_top:
-"#);
-
-extern "C" {
-    fn trap_entry();
-    fn trap_stack_top();
-    fn kernel_enter_user(entry: usize, user_sp: usize, trap_sp: usize) -> usize;
-    fn kernel_resume_from_user(code: usize) -> !;
-}
-
-#[no_mangle]
-static mut KERNEL_CTX: [usize; 14] = [0; 14];
-
-global_asm!(r#"
-.section .text
 .align 4
-.global kernel_enter_user
-kernel_enter_user:
-    # a0 = user entry, a1 = user sp, a2 = trap stack top
+.global trap_restore_from
+trap_restore_from:
+    # a0 = TrapFrame pointer for the task to enter.
+    ld t0, 256(a0)
+    csrw sepc, t0
+    ld t0, 264(a0)
+    csrw sstatus, t0
+    la t1, trap_stack_top
+    csrw sscratch, t1
+    ld x1, 8(a0)
+    ld x2, 16(a0)
+    ld x3, 24(a0)
+    ld x4, 32(a0)
+    ld x5, 40(a0)
+    ld x6, 48(a0)
+    ld x7, 56(a0)
+    ld x8, 64(a0)
+    ld x9, 72(a0)
+    ld x11, 88(a0)
+    ld x12, 96(a0)
+    ld x13, 104(a0)
+    ld x14, 112(a0)
+    ld x15, 120(a0)
+    ld x16, 128(a0)
+    ld x17, 136(a0)
+    ld x18, 144(a0)
+    ld x19, 152(a0)
+    ld x20, 160(a0)
+    ld x21, 168(a0)
+    ld x22, 176(a0)
+    ld x23, 184(a0)
+    ld x24, 192(a0)
+    ld x25, 200(a0)
+    ld x26, 208(a0)
+    ld x27, 216(a0)
+    ld x28, 224(a0)
+    ld x29, 232(a0)
+    ld x30, 240(a0)
+    ld x31, 248(a0)
+    ld x10, 80(a0)
+    sret
+
+.global kernel_enter_task
+kernel_enter_task:
+    # a0 = first TrapFrame pointer. Save kernel continuation context.
     la t0, KERNEL_CTX
     sd ra, 0(t0)
     sd sp, 8(t0)
@@ -150,16 +183,11 @@ kernel_enter_user:
     sd s9, 88(t0)
     sd s10, 96(t0)
     sd s11, 104(t0)
-    csrw sepc, a0
-    csrw sscratch, a2
-    li t1, 0x122
-    csrc sstatus, t1
-    mv sp, a1
-    sret
+    j trap_restore_from
 
 .global kernel_resume_from_user
 kernel_resume_from_user:
-    # a0 = exit code returned to the caller of kernel_enter_user
+    # a0 = result returned to the Rust caller of kernel_enter_task.
     la t0, KERNEL_CTX
     ld ra, 0(t0)
     ld sp, 8(t0)
@@ -178,25 +206,66 @@ kernel_resume_from_user:
     la t1, trap_stack_top
     csrw sscratch, t1
     ret
+
+.section .bss.stack
+.balign 16
+.global trap_stack_lower_bound
+trap_stack_lower_bound:
+    .space 4096 * 16
+.balign 16
+.global trap_stack_top
+trap_stack_top:
 "#);
+
+extern "C" {
+    fn trap_entry();
+    fn kernel_enter_task(frame: *const TrapFrame) -> usize;
+    fn kernel_resume_from_user(code: usize) -> !;
+}
+
+#[no_mangle]
+static mut KERNEL_CTX: [usize; 14] = [0; 14];
+
+/// sstatus value for a freshly created user task (SPP=0, SPIE=1, SIE=0).
+pub fn user_initial_sstatus() -> usize {
+    let mut sstatus: usize;
+    unsafe {
+        asm!("csrr {}, sstatus", out(reg) sstatus, options(nomem, nostack, preserves_flags));
+    }
+    (sstatus & !((1usize << 8) | (1usize << 5) | (1usize << 1))) | (1usize << 5)
+}
+
+/// Enter the scheduler and run until all tasks finish.
+pub fn run_tasks(first_frame: *const TrapFrame) {
+    setup_trap_vector();
+    timer::set_next_trigger();
+    let _ = unsafe { kernel_enter_task(first_frame) };
+}
 
 fn setup_trap_vector() {
     let entry = trap_entry as *const () as usize;
     unsafe {
         asm!(
             "csrw stvec, {entry}",
+            "csrs sie, {stie}",
             entry = in(reg) entry,
+            stie = in(reg) (1usize << 5),
             options(nomem, nostack, preserves_flags)
         );
     }
 }
 
-/// Run one user app from `entry` with stack `stack_top`; return its exit code.
-pub fn run_user(entry: usize, stack_top: usize) -> i32 {
-    setup_trap_vector();
-    let trap_sp = trap_stack_top as *const () as usize;
-    let code = unsafe { kernel_enter_user(entry, stack_top, trap_sp) };
-    code as i32
+/// Resume the kernel after all tasks have exited.
+pub unsafe fn kernel_resume(code: usize) -> ! {
+    kernel_resume_from_user(code)
+}
+
+fn user_range(ptr: usize, len: usize) -> bool {
+    ptr >= USER_BASE
+        && ptr
+            .checked_add(len)
+            .map(|end| end <= USER_END)
+            .unwrap_or(false)
 }
 
 fn handle_syscall(frame: &mut TrapFrame) {
@@ -206,33 +275,42 @@ fn handle_syscall(frame: &mut TrapFrame) {
     let a2 = frame.regs[12];
     match id {
         SYSCALL_WRITE => {
-            let ptr = a1;
-            let len = a2;
-            let valid = ptr >= USER_APP_BASE
-                && ptr
-                    .checked_add(len)
-                    .map(|end| end <= USER_STACK_TOP)
-                    .unwrap_or(false);
-            if !valid {
+            if !user_range(a1, a2) {
                 crate::println!(
                     "[kernel] invalid write buffer ptr={:#x} len={:#x}",
-                    ptr,
-                    len
+                    a1,
+                    a2
                 );
                 frame.regs[10] = (-1isize) as usize;
-                frame.sepc += 4;
-                return;
+            } else {
+                let bytes = unsafe { core::slice::from_raw_parts(a1 as *const u8, a2) };
+                for &b in bytes {
+                    crate::sbi::console_putchar(b as usize);
+                }
+                frame.regs[10] = a2;
             }
-            let bytes = unsafe { core::slice::from_raw_parts(ptr as *const u8, len) };
-            for &b in bytes {
-                crate::sbi::console_putchar(b as usize);
-            }
-            let _ = a0;
-            frame.regs[10] = len;
             frame.sepc += 4;
         }
         SYSCALL_EXIT => {
-            unsafe { kernel_resume_from_user(a0) };
+            scheduler::exit_current(frame, a0 as i32);
+        }
+        SYSCALL_YIELD => {
+            frame.sepc += 4;
+            scheduler::schedule(frame);
+        }
+        SYSCALL_GETTIMEOFDAY => {
+            if !user_range(a0, 2 * core::mem::size_of::<usize>()) {
+                frame.regs[10] = (-1isize) as usize;
+            } else {
+                let (sec, usec) = timer::ticks_to_time(timer::current_ticks());
+                let out = a0 as *mut usize;
+                unsafe {
+                    out.write(sec);
+                    out.add(1).write(usec);
+                }
+                frame.regs[10] = 0;
+            }
+            frame.sepc += 4;
         }
         other => {
             crate::println!("[kernel] unsupported syscall {}", other);
@@ -242,7 +320,8 @@ fn handle_syscall(frame: &mut TrapFrame) {
     }
 }
 
-fn cause_name(code: usize) -> &'static str {
+/// Human-readable exception cause name.
+pub fn cause_name(code: usize) -> &'static str {
     match code {
         0 => "instruction address misaligned",
         1 => "instruction access fault",
@@ -265,6 +344,13 @@ fn cause_name(code: usize) -> &'static str {
 extern "C" fn trap_handler(frame: &mut TrapFrame, scause: usize, stval: usize) {
     let interrupt = (scause >> 63) != 0;
     let code = scause & !(1usize << 63);
+
+    if interrupt && code == 5 {
+        // Supervisor timer interrupt: re-arm and preempt.
+        timer::set_next_trigger();
+        scheduler::schedule(frame);
+        return;
+    }
     if !interrupt && code == 8 {
         handle_syscall(frame);
         return;
@@ -272,14 +358,8 @@ extern "C" fn trap_handler(frame: &mut TrapFrame, scause: usize, stval: usize) {
 
     let from_user = (frame.sstatus & (1usize << 8)) == 0;
     if from_user && !interrupt {
-        crate::println!(
-            "[kernel] user fault: {} (code={}), stval={:#x}, sepc={:#x}",
-            cause_name(code),
-            code,
-            stval,
-            frame.sepc
-        );
-        unsafe { kernel_resume_from_user((-1isize) as usize) };
+        scheduler::fault_current(frame, scause, stval);
+        return;
     }
 
     crate::println!(

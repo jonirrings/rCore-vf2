@@ -4,6 +4,10 @@ use std::path::PathBuf;
 
 const APPS: &[&str] = &[
     "hello",
+    "yield0",
+    "yield1",
+    "yield2",
+    "sleep",
     "power3",
     "power5",
     "power7",
@@ -16,7 +20,7 @@ fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let images = manifest.join("../images/apps");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let mut generated = String::from("pub static APPS: &[(&str, &[u8])] = &[\n");
+    let mut generated = String::from("/// Embedded user applications in launch order.\npub static APPS: &[(&str, &[u8])] = &[\n");
     for app in APPS {
         let src = images.join(format!("{app}.bin"));
         println!("cargo:rerun-if-changed={}", src.display());

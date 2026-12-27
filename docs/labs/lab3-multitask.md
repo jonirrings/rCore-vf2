@@ -2,36 +2,44 @@
 
 对应 rCore-Tutorial 第 3 章。
 
-## 目标
+## 已实现（tag `lab3`）
 
-- 使用 SBI TIME 扩展设置定时器，时间频率来自 DTB。
-- 处理 supervisor timer 中断并驱动任务切换。
-- 实现协作式/抢占式调度和应用让出。
-
-## 需要实现
-
-1. `platform/timer.rs`
-   - 读取 DTB `timebase-frequency`。
-   - 探测 TIME 扩展；使用 `sbi_set_timer` 设置下一次触发。
-   - 不写死 12.5MHz 或 10MHz。
-2. trap 中处理定时器中断，清中断状态并设置下一次触发。
-3. 任务控制块和调度器基础。
+1. **任务内存布局**
+   - `kernel/src/config.rs`：用户区 `0x80400000..0x80800000`，每任务一个 `0x40000` 槽位，槽底放代码、槽顶为栈，最多 16 个任务。
+   - `xtask` 为每个应用生成带独立基址的链接脚本，各任务代码可同时驻留；内核清零槽位后复制镜像。
+2. **定时器**
+   - `kernel/src/platform/timer.rs`：从 DTB `timebase-frequency` 计算 100Hz 的 tick 间隔（QEMU 10MHz → 100000，VF2 4MHz → 40000）。
+   - 通过 SBI TIME 扩展设置下一次触发，使用 `rdtime` 读取当前时间并换算秒/微秒。
+3. **任务调度**
+   - `kernel/src/scheduler.rs`：轮转调度器，任务控制块保存 `TrapFrame`、状态、名字和内存槽信息。
+   - 定时器中断或 `yield` 时保存当前帧并切换到下一个就绪任务；`exit`/fault 标记任务结束并继续调度；全部任务结束后恢复内核上下文。
+   - `kernel/src/trap.rs`：`trap_restore_from` 恢复完整寄存器进入任务；任务初始 `sstatus` 设为 SPP=0、SPIE=1，`sie.STIE` 打开定时器中断。
+4. **系统调用**
+   - 保留 `write(64)`（校验用户区范围）、`exit(93)`。
+   - 新增 `yield(124)` 协作让出、`gettimeofday(169)` 返回 DTB timebase 计算的当前时间。
+5. **测试应用**
+   - 新增 `yield0`、`yield1`、`yield2`（输出 A/B/C 交替）和 `sleep`（`get_time_ms` + `yield` 等待 300ms）。
 
 ## 调试
 
-- QEMU GDB 断定时器中断入口，观察 `scause`、`sie`/`sip` 和下一次触发时间。
-- 对比 VF2 频率：QEMU 10MHz 与 VF2 4MHz 下每 10ms 的 tick 数分别是 100000 和 40000。
-- 如果定时器不触发：检查 TIME 扩展探测、`sie.STIE`、`sstatus.SIE` 和 `sbi_set_timer` 参数。
+- 定时器中断触发的 `scause` 为 `0x8000000000000005`；可在 `trap_handler` 的 timer 分支或调度函数下断点。
+- 检查 `sie.STIE=1`、任务帧 `sstatus.SPIE=1`、`sip.STIP` 和 SBI `set_timer` 返回值。
+- `get_time_ms` 返回异常时检查 DTB `timebase-frequency` 和 `rdtime` 是否可用。
+- 目前用户区仍是固定物理槽布局，尚无页表；lab4 将改为 Sv39 地址空间。
 
 ## 验收
 
-- [ ] 基于 DTB 频率的 100Hz 定时器工作。
-- [ ] 多任务交替执行，测试输出符合预期。
-- [ ] GDB 能在定时器中断处停住。
+自动测试：
+
+```sh
+cargo xtask test
+```
+
+- [x] 基于 DTB 频率的 100Hz 定时器工作，QEMU 打印 `timer: 100 Hz, interval 100000 ticks`。
+- [x] 多任务轮转：yield 任务交替输出 A/B/C，sleep 任务在等待后输出 OK。
+- [x] power3/5/7 在调度并发下均通过，3 个异常任务以 `-1` 终止，汇总 11 个任务。
+- [x] 定时器中断可触发（已验证中断处理分支被调用）。
 
 ## 完成标记
 
-```sh
-git commit -am "lab3: DTB-driven timer and multitasking"
-git tag lab3
-```
+已提交并打 tag `lab3`。

@@ -16,7 +16,7 @@
 | lab0 | 基础设施与裸机 Hello | 工具链、xtask、SBI 控制台/关机、QEMU 运行 | 已完成（基线） |
 | lab1 | 应用程序与基本执行环境 | 启动参数保存、DTB 解析入口、SBI 扩展探测、用户程序加载 | 已完成 |
 | lab2 | 批处理系统 | 用户态、trap、系统调用、应用切换 | 已完成 |
-| lab3 | 多道程序与分时多任务 | SBI TIME、定时器中断、任务切换、调度 | 待开始 |
+| lab3 | 多道程序与分时多任务 | SBI TIME、定时器中断、任务切换、调度 | 已完成 |
 | lab4 | 地址空间 | Sv39 页表、ELF 加载、内存范围来自 DTB、保留区管理 | 待开始 |
 | lab5 | 进程管理 | fork/exec/wait、shell、启动 hart 正确处理 | 待开始 |
 | lab6 | 文件系统与 I/O | easy-fs、initrd 内存块设备、`/chosen` 取 initrd | 待开始 |

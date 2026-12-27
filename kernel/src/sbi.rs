@@ -100,12 +100,11 @@ pub fn console_putchar(c: usize) {
 }
 
 /// Program the next timer interrupt using TIME, falling back to legacy SBI.
-#[allow(dead_code)]
-pub fn set_timer(stime: usize) {
+pub fn set_timer(stime: usize) -> isize {
     if HAS_TIME.load(Ordering::Relaxed) {
-        let _ = sbi_call(EID_TIME, 0, stime, 0);
+        sbi_call(EID_TIME, 0, stime, 0).0
     } else {
-        let _ = sbi_call(EID_LEGACY_SET_TIMER, 0, stime, 0);
+        sbi_call(EID_LEGACY_SET_TIMER, 0, stime, 0).0
     }
 }
 

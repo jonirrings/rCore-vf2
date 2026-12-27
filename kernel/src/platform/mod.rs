@@ -1,6 +1,7 @@
 //! Platform discovery from boot arguments and the device tree.
 
 pub mod fdt;
+pub mod timer;
 
 /// Boot-time platform information shared by the QEMU/VF2-compatible kernel.
 pub struct BootInfo {

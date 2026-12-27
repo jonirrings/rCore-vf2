@@ -93,6 +93,10 @@ fn which(program: &str) -> Result<PathBuf, ()> {
 
 const USER_APPS: &[&str] = &[
     "hello",
+    "yield0",
+    "yield1",
+    "yield2",
+    "sleep",
     "power3",
     "power5",
     "power7",
@@ -104,19 +108,35 @@ const USER_APPS: &[&str] = &[
 fn build_user_app() -> Result<(), String> {
     let root = root();
     let apps_dir = root.join("apps");
-    let mut build = Command::new("cargo");
-    build
-        .arg("build")
-        .arg("--release")
-        .arg("--bins")
-        .current_dir(&apps_dir)
-        .env_remove("RUSTC_WRAPPER");
-    run(build, "user apps build")?;
-
     let images = root.join("images/apps");
+    let linkers = root.join("images/linkers");
     fs::create_dir_all(&images).map_err(|e| format!("create images/apps: {e}"))?;
+    fs::create_dir_all(&linkers).map_err(|e| format!("create images/linkers: {e}"))?;
+    let template = fs::read_to_string(apps_dir.join("linker.ld"))
+        .map_err(|e| format!("read apps/linker.ld: {e}"))?;
     let objcopy = find_objcopy().ok_or("objcopy not found")?;
-    for name in USER_APPS {
+
+    for (idx, name) in USER_APPS.iter().enumerate() {
+        let base = 0x8040_0000usize + idx * 0x40000usize;
+        let script = template.replace(
+            "BASE_ADDRESS = 0x80400000;",
+            &format!("BASE_ADDRESS = 0x{base:x};"),
+        );
+        let linker = linkers.join(format!("{name}.ld"));
+        fs::write(&linker, script).map_err(|e| format!("write {}: {e}", linker.display()))?;
+
+        let mut build = Command::new("cargo");
+        build
+            .arg("rustc")
+            .arg("--release")
+            .arg("--bin")
+            .arg(name)
+            .arg("--")
+            .arg(format!("-Clink-arg=-T{}", linker.display()))
+            .current_dir(&apps_dir)
+            .env_remove("RUSTC_WRAPPER");
+        run(build, &format!("user app {name} build"))?;
+
         let elf = apps_dir
             .join("target")
             .join(TARGET)
@@ -134,7 +154,7 @@ fn build_user_app() -> Result<(), String> {
             .arg(&elf)
             .arg(&out);
         run(strip, &format!("objcopy {name}"))?;
-        println!("[build] {}", out.display());
+        println!("[build] {} (base {:#x})", out.display(), base);
     }
     Ok(())
 }
@@ -252,22 +272,25 @@ fn test_qemu() -> Result<(), String> {
     }
     for needle in [
         "[kernel] Hello, world!",
-        "compatible:",
-        "timebase-frequency:",
-        "boot hart:",
+        "[kernel] timer: 100 Hz",
+        "Test write A OK!",
+        "Test write B OK!",
+        "Test write C OK!",
+        "get_time OK!",
+        "Test sleep OK!",
         "Test power3 OK!",
         "Test power5 OK!",
         "Test power7 OK!",
-        "app bad_address terminated with code -1",
-        "app bad_instruction terminated with code -1",
-        "app bad_register terminated with code -1",
-        "[kernel] batch complete",
+        "task bad_address terminated with code -1",
+        "task bad_instruction terminated with code -1",
+        "task bad_register terminated with code -1",
+        "[kernel] scheduler complete: 11 tasks, 3 failed",
     ] {
         if !stdout.contains(needle) {
             return Err(format!("expected output missing: {needle}"));
         }
     }
-    println!("[test] lab2 output checks passed");
+    println!("[test] lab3 output checks passed");
     Ok(())
 }
 

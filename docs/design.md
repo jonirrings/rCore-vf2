@@ -40,6 +40,20 @@
 
 已知边界：应用加载区和栈仍是固定教学地址；`write` 只允许访问用户区 `[0x80400000, 0x80800000)`。
 
+## lab3 新增内容
+
+- `config.rs`：用户区 `0x80400000..0x80800000`，每个任务占 `0x40000` 槽（底部代码、顶部栈），最多 16 个任务。
+- `xtask`：为每个应用生成独立链接脚本，基址按槽位递增；应用槽互不重叠，可同时驻留内存。
+- `platform/timer.rs`：由 DTB `timebase-frequency` 计算 100Hz 的 tick 间隔，SBI TIME 编程下一次中断，`rdtime` 读取当前时间并换算 gettimeofday。
+- `scheduler.rs`：轮转任务调度器，保存/恢复 `TrapFrame`；支持定时器抢占、`yield` 协作切换、`exit` 正常退出和 fault 终止。
+- `trap.rs`：
+  - 新增 `trap_restore_from` 从任务帧恢复全部寄存器并 `sret` 进入用户任务。
+  - 定时器中断（scause 中断位 + code 5）：重新设定时器并切换到下一个就绪任务。
+  - 系统调用新增 `yield(124)`、`gettimeofday(169)`；`write(64)` 校验整个用户区范围。
+  - 任务初始 `sstatus` 保留 UXL 等字段并设置 SPIE=1；启动前打开 `sie.STIE`。
+- `apps/`：新增 `yield0/yield1/yield2` 和 `sleep`，`apps/src/lib.rs` 提供 `yield_`、`get_time_ms`。
+- 定时器频率完全来自 DTB；当前使用 `rdtime` 读取 SBI time CSR，后续若真机固件不开放该 CSR 需在平台层增加回退方案（记录在 portability 约束中）。
+
 ## 后续目标结构
 
 随着实验推进逐步拆分，不预先创建空模块：

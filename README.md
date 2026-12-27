@@ -23,6 +23,11 @@
   - 多用户应用按批处理顺序运行，内核上下文在进入用户态前保存、应用退出后恢复
   - 用户异常不再让内核 panic，而是打印 `scause`/`stval`/`sepc` 并终止当前应用，继续后续应用
   - 覆盖 hello、power3/5/7 和三个异常应用（非法地址、非法指令、读取特权 CSR）
+- `lab3` 已完成：
+  - 根据 DTB `timebase-frequency` 配置 100Hz 定时器（QEMU 10MHz → 100000 ticks，VF2 4MHz → 40000 ticks）
+  - SBI TIME 设置下一次中断，`rdtime` 读取时间，定时器中断驱动轮转抢占
+  - 每个任务拥有独立物理槽（代码 + 栈），内核保存/恢复完整陷入帧切换任务
+  - 支持 `yield(124)` 协作让出和 `gettimeofday(169)`，新增 yield0/1/2 和 sleep 测试应用
 - 后续实验按 [docs/ROADMAP.md](docs/ROADMAP.md) 顺序推进。
 
 ## 环境
@@ -44,7 +49,7 @@ cargo xtask build
 # 在 QEMU 运行
 cargo xtask run
 
-# 自动跑当前（lab2）输出检查
+# 自动跑当前（lab3）输出检查
 cargo xtask test
 
 # 启动带 GDB stub 的 QEMU（默认 -s -S，等待 :1234）
