@@ -13,6 +13,17 @@
 - 构建 `xtask/src/main.rs`：构建内核 ELF 并转成 flat binary，调用 QEMU。
 - 固件 `firmware/rustsbi-prototyper-jump.bin`：RustSBI 0.4.1，jump 模式，跳转地址 `0x80200000`。
 
+## lab1 新增内容
+
+- `entry.asm` 保持 `a0/a1` 传给 `rust_main(hart_id, dtb_addr)`。
+- `platform/fdt.rs`：手写最小 FDT 解析器，读取根 `compatible`、`#address-cells`/`#size-cells`、`/memory`、`/cpus/timebase-frequency`、`/chosen/boot-hartid`。
+- `sbi.rs`：Base 探测、DBCN 控制台及传统 console 回退、TIME/SRST 探测与封装。
+- `trap.rs`：`stvec` 陷入入口、`sscratch` 切换内核陷入栈、最小 `write`/`exit` 系统调用、U 模式进入。
+- `apps/`：独立用户程序工程；`apps/src/bin/hello.rs` 以固定地址 `0x80400000` 链接，由 `kernel/build.rs` 嵌入内核镜像。
+- `xtask`：先构建用户程序再构建内核，`cargo xtask test` 校验 lab1 串口输出。
+
+注意：lab1 的用户程序地址和栈顶仍是教学用固定布局（`0x80400000`/`0x80800000`），后续有地址空间后再改为页表映射；DTB 内存解析已经为后续动态内存管理打基础。
+
 ## 后续目标结构
 
 随着实验推进逐步拆分，不预先创建空模块：

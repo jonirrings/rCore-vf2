@@ -9,27 +9,29 @@
 - 封装 SBI 扩展探测，控制台、关机、定时器按能力选择。
 - 组织用户程序编译与加载，完成基本用户态程序。
 
-## 需要实现
+## 已实现（tag `lab1`）
 
 1. **启动参数**
-   - 修改 `entry.asm`：在跳到 Rust 前把 `a0/a1` 传给 `rust_main`，或保存到静态变量。
-   - 注意 `clear_bss` 不能覆盖 DTB 所在物理内存。
+   - `entry.asm` 保留 `a0/a1` 作为 `rust_main(hart_id, dtb_addr)` 的参数。
+   - 启动时打印 `boot hart` 和 `DTB (a1)` 地址。
+   - BSS 清理不覆盖 DTB 所在物理内存。
 
 2. **DTB 解析**
-   - 新建 `kernel/src/platform/fdt.rs` 或类似模块。
-   - 解析根节点 `compatible`、`#address-cells`/`#size-cells`、`/cpus/timebase-frequency`、`/memory`。
-   - 初步打印这些值，用于对比 QEMU 和 VF2 的 DTB。
-   - 处理 FDT 头魔数 `0xd00dfeed` 和大端字段读取；DTB 非法时给出明确 panic 信息。
+   - `kernel/src/platform/fdt.rs`：手写 no_std FDT 解析，带边界检查。
+   - 解析并打印根 `compatible`、`#address-cells`/`#size-cells`、`/memory`、`/cpus/timebase-frequency`、`/chosen/boot-hartid`。
+   - 处理 FDT 魔数 `0xd00dfeed`、大端字段、字符串块和结构块对齐。
 
 3. **SBI 探测**
-   - 实现 `probe_extension(eid)` 检查 DBCN、TIME、SRST 等。
-   - 控制台保持 DBCN，失败时尝试传统 console_putchar。
-   - 保留 `shutdown` 的停机循环回退。
+   - `kernel/src/sbi.rs`：通过 Base 扩展探测版本和 DBCN/TIME/SRST 可用性并打印。
+   - 控制台：DBCN 写字节，缺少 DBCN 时回退传统 console_putchar。
+   - 关机：SRST 复位，失败时打印提示并停机循环；定时器：TIME 扩展封装并保留传统回退。
 
 4. **用户程序**
-   - 引入用户程序构建（改造 `user/` 的旧工具链与旧 `#![feature]`）。
-   - 先实现 `ch2b_hello_world.rs` 这类最小用户程序；具体按教材第 1 章节奏推进。
-   - 用户程序暂时可以嵌入内核镜像，第 6 章再引入 easy-fs/initrd。
+   - 新增 `apps/` 独立用户程序工程，`apps/src/bin/hello.rs` 是无依赖 no_std 程序。
+   - `xtask` 先构建 `hello`，生成 `images/hello.bin`，内核通过 `build.rs` 嵌入镜像。
+   - 内核把应用复制到 `0x80400000`，设置陷阱向量和陷入栈，`sret` 进入 U 模式。
+   - 最小系统调用：`write(64)` 输出到内核控制台，`exit(93)` 打印退出码并关机。
+   - lab1 固定用户布局为应用 `0x80400000`、栈顶 `0x80800000`，lab4 引入页表后替换。
 
 ## 约束
 
@@ -38,10 +40,16 @@
 
 ## 验收
 
-- [ ] QEMU 启动日志打印 `compatible`、内存范围、timebase=10MHz、启动 hart=0、DTB 地址有效。
-- [ ] `cargo xtask build` 仍只产生一份内核。
-- [ ] 用户态 Hello 程序能执行并返回。
-- [ ] GDB 在入口检查 `a0/a1` 与预期一致。
+自动测试：
+
+```sh
+cargo xtask test
+```
+
+- [x] QEMU 启动日志打印 `compatible`、内存范围、timebase=10MHz、启动 hart=0、DTB 地址有效。
+- [x] `cargo xtask build` 仍只产生一份内核。
+- [x] 用户态 Hello 程序能执行并返回。
+- [x] GDB 在入口检查 `a0/a1` 与预期一致（`a0=0`，`a1` 指向 DTB，首字节 `d0 0d fe ed`）。
 
 ## 调试
 
@@ -51,7 +59,4 @@
 
 ## 完成标记
 
-```sh
-git commit -am "lab1: boot arguments, FDT parsing and basic execution environment"
-git tag lab1
-```
+已提交并打 tag `lab1`。后续 lab2 继续在此提交上推进。

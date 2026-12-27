@@ -1,6 +1,7 @@
 /target/
 /kernel/target/
 /user/target/
+/apps/target/
 /easy-fs/target/
 /easy-fs-fuse/target/
 /images/

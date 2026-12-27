@@ -91,7 +91,45 @@ fn which(program: &str) -> Result<PathBuf, ()> {
     Err(())
 }
 
+fn build_user_app() -> Result<PathBuf, String> {
+    let root = root();
+    let apps_dir = root.join("apps");
+    let mut build = Command::new("cargo");
+    build
+        .arg("build")
+        .arg("--release")
+        .arg("--bin")
+        .arg("hello")
+        .current_dir(&apps_dir)
+        .env_remove("RUSTC_WRAPPER");
+    run(build, "user app build")?;
+
+    let elf = apps_dir
+        .join("target")
+        .join(TARGET)
+        .join("release")
+        .join("hello");
+    if !elf.exists() {
+        return Err(format!("user ELF not found at {}", elf.display()));
+    }
+    let images = root.join("images");
+    fs::create_dir_all(&images).map_err(|e| format!("create images/: {e}"))?;
+    let out = images.join("hello.bin");
+    let objcopy = find_objcopy().ok_or("objcopy not found")?;
+    let mut strip = Command::new(objcopy);
+    strip
+        .arg("--strip-all")
+        .arg("-O")
+        .arg("binary")
+        .arg(&elf)
+        .arg(&out);
+    run(strip, "objcopy user app")?;
+    println!("[build] {}", out.display());
+    Ok(out)
+}
+
 fn build_kernel() -> Result<(PathBuf, PathBuf), String> {
+    build_user_app()?;
     let root = root();
     let kernel_dir = root.join("kernel");
     let mut build = Command::new("cargo");
@@ -188,9 +226,37 @@ fn debug_qemu() -> Result<(), String> {
     run(qemu, "qemu")
 }
 
+fn test_qemu() -> Result<(), String> {
+    let (_, bin) = build_kernel()?;
+    let mut qemu = qemu_command(&bin, false)?;
+    let out = qemu
+        .output()
+        .map_err(|e| format!("failed to start qemu: {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    print!("{stdout}");
+    eprint!("{stderr}");
+    if !out.status.success() {
+        return Err(format!("qemu exited with {}", out.status));
+    }
+    for needle in [
+        "[kernel] Hello, world!",
+        "compatible:",
+        "timebase-frequency:",
+        "boot hart:",
+        "user app exited with code 0",
+    ] {
+        if !stdout.contains(needle) {
+            return Err(format!("expected output missing: {needle}"));
+        }
+    }
+    println!("[test] lab1 output checks passed");
+    Ok(())
+}
+
 fn clean() -> Result<(), String> {
     let root = root();
-    for dir in ["kernel/target", "user/target", "images"] {
+    for dir in ["kernel/target", "user/target", "apps/target", "images"] {
         let p = root.join(dir);
         if p.exists() {
             fs::remove_dir_all(&p).map_err(|e| format!("remove {}: {e}", p.display()))?;
@@ -203,7 +269,7 @@ fn clean() -> Result<(), String> {
 }
 
 fn usage() {
-    eprintln!("usage: cargo xtask <doctor|build|run|debug|clean>");
+    eprintln!("usage: cargo xtask <doctor|build|run|debug|test|clean>");
 }
 
 fn main() {
@@ -213,6 +279,7 @@ fn main() {
         Some("build") => build_kernel().map(|_| ()),
         Some("run" | "qemu") => run_qemu(),
         Some("debug") => debug_qemu(),
+        Some("test") => test_qemu(),
         Some("clean") => clean(),
         _ => {
             usage();

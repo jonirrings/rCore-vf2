@@ -1,11 +1,4 @@
-//! The main module and entrypoint
-//!
-//! The operating system and app also starts in this module. Kernel code starts
-//! executing from `entry.asm`, after which [`rust_main()`] is called to
-//! initialize various pieces of functionality [`clear_bss()`]. (See its source code for
-//! details.)
-//!
-//! We then call [`println!`] to display `Hello, world!`.
+//! Kernel entry and lab1 platform bring-up.
 
 #![deny(missing_docs)]
 #![deny(warnings)]
@@ -13,61 +6,64 @@
 #![no_main]
 
 use core::arch::global_asm;
-use log::*;
 
 #[macro_use]
 mod console;
 mod lang_items;
 mod logging;
+mod platform;
 mod sbi;
+mod trap;
 
 global_asm!(include_str!("entry.asm"));
 
-/// clear BSS segment
+/// Clear the BSS segment.
 pub fn clear_bss() {
     extern "C" {
         fn sbss();
         fn ebss();
     }
-    (sbss as *const () as usize..ebss as *const () as usize).for_each(|a| unsafe { (a as *mut u8).write_volatile(0) });
+    (sbss as *const () as usize..ebss as *const () as usize)
+        .for_each(|a| unsafe { (a as *mut u8).write_volatile(0) });
 }
 
-/// the rust entry-point of os
+/// Rust entry point called with `a0 = hartid`, `a1 = DTB address`.
 #[no_mangle]
-pub fn rust_main() -> ! {
-    extern "C" {
-        fn stext(); // begin addr of text segment
-        fn etext(); // end addr of text segment
-        fn srodata(); // start addr of Read-Only data segment
-        fn erodata(); // end addr of Read-Only data ssegment
-        fn sdata(); // start addr of data segment
-        fn edata(); // end addr of data segment
-        fn sbss(); // start addr of BSS segment
-        fn ebss(); // end addr of BSS segment
-        fn boot_stack_lower_bound(); // stack lower bound
-        fn boot_stack_top(); // stack top
-    }
+pub extern "C" fn rust_main(hart_id: usize, dtb_addr: usize) -> ! {
     clear_bss();
+    let caps = sbi::init();
     logging::init();
-    println!("[kernel] Hello, world!");
-    trace!(
-        "[kernel] .text [{:#x}, {:#x})",
-        stext as *const () as usize,
-        etext as *const () as usize
-    );
-    debug!(
-        "[kernel] .rodata [{:#x}, {:#x})",
-        srodata as *const () as usize, erodata as *const () as usize
-    );
-    info!(
-        "[kernel] .data [{:#x}, {:#x})",
-        sdata as *const () as usize, edata as *const () as usize
-    );
-    warn!(
-        "[kernel] boot_stack top=bottom={:#x}, lower_bound={:#x}",
-        boot_stack_top as *const () as usize, boot_stack_lower_bound as *const () as usize
-    );
-    error!("[kernel] .bss [{:#x}, {:#x})", sbss as *const () as usize, ebss as *const () as usize);
 
-    crate::sbi::shutdown();
+    println!("[kernel] Hello, world!");
+    let boot = platform::discover(hart_id, dtb_addr);
+    let fdt = &boot.fdt;
+    println!("[kernel] boot hart: {} (from a0)", boot.hart_id);
+    println!("[kernel] DTB (a1): {:#x}", boot.dtb_addr);
+    println!("[kernel] DTB total size: {} bytes", fdt.total_size);
+    println!("[kernel] compatible: {}", fdt.compatible_str());
+    println!(
+        "[kernel] #address-cells: {}, #size-cells: {}",
+        fdt.address_cells, fdt.size_cells
+    );
+    println!(
+        "[kernel] memory: {:#x}..{:#x} ({} MiB)",
+        fdt.memory_base,
+        fdt.memory_base + fdt.memory_size,
+        fdt.memory_size / (1024 * 1024)
+    );
+    println!("[kernel] timebase-frequency: {} Hz", fdt.timebase_frequency);
+    match fdt.chosen_boot_hart {
+        Some(h) => println!("[kernel] chosen boot-hartid: {}", h),
+        None => println!("[kernel] chosen boot-hartid: <absent>"),
+    }
+    println!(
+        "[kernel] SBI spec: {}.{}, DBCN={} TIME={} SRST={}",
+        caps.major(),
+        caps.minor(),
+        caps.dbcn,
+        caps.time,
+        caps.srst
+    );
+
+    trap::run_user_app();
 }

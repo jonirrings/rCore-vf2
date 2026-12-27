@@ -8,13 +8,14 @@
 - [x] `xtask` 的 doctor/build/run/debug/clean
 - [x] QEMU 10.2 + RustSBI Prototyper 0.4.1 启动最小内核
 - [x] SBI DBCN 输出与 SBI SRST 关机
+- [x] lab1：启动参数保存、DTB 基础解析、SBI 扩展探测
+- [x] lab1：最小用户程序编译、嵌入、U 模式执行与退出
+- [x] lab1：`cargo xtask test` 自动检查 QEMU 输出
 
 ## 待完成
 
 ### QEMU
 
-- [ ] lab1：DTB 基础解析、`a0/a1` 保存、SBI 扩展探测
-- [ ] lab1：用户程序与执行环境
 - [ ] lab2：批处理与系统调用
 - [ ] lab3：定时器与调度（频率来自 DTB）
 - [ ] lab4：Sv39 与内存保留区
@@ -34,4 +35,4 @@
 
 ## 当前问题
 
-- 无。`lab0` 基线已能在 QEMU 中启动并正常退出。
+- 无。`lab1` 已通过 QEMU 自动测试。

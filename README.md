@@ -14,6 +14,11 @@
   - 最小内核可在 QEMU 10.2 + RustSBI Prototyper 0.4.1 上启动并输出 `[kernel] Hello, world!`
   - 内核通过 SBI DBCN 输出、SBI SRST 关机
   - `cargo xtask` 提供基础构建、运行、调试入口
+- `lab1` 已完成：
+  - 启动参数 `a0/a1` 保存与 DTB 基础解析（内存、timebase、compatible、chosen boot-hartid）
+  - SBI Base/TIME/DBCN/SRST 扩展探测
+  - `apps/` 最小用户程序构建、嵌入内核并在 U 模式执行、通过系统调用输出和退出
+  - `cargo xtask test` 自动检查启动日志和用户程序输出
 - 后续实验按 [docs/ROADMAP.md](docs/ROADMAP.md) 顺序推进。
 
 ## 环境
@@ -35,6 +40,9 @@ cargo xtask build
 # 在 QEMU 运行
 cargo xtask run
 
+# 自动跑 lab1 输出检查
+cargo xtask test
+
 # 启动带 GDB stub 的 QEMU（默认 -s -S，等待 :1234）
 cargo xtask debug
 ```
@@ -44,7 +52,8 @@ cargo xtask debug
 ```text
 .
 ├── kernel/                 内核工程（独立 Cargo 项目）
-├── user/                   rCore 用户程序与用户库（初始上游快照，后续章节改造）
+├── apps/                   lab 用最小用户程序（lab1 起）
+├── user/                   rCore 上游用户程序快照（后续章节参考/改造）
 ├── easy-fs/                easy-fs 库（后续实现）
 ├── easy-fs-fuse/           镜像打包工具（后续实现）
 ├── firmware/               固定版本的 RustSBI QEMU 固件及来源说明
