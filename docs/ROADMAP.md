@@ -18,7 +18,7 @@
 | lab2 | 批处理系统 | 用户态、trap、系统调用、应用切换 | 已完成 |
 | lab3 | 多道程序与分时多任务 | SBI TIME、定时器中断、任务切换、调度 | 已完成 |
 | lab4 | 地址空间 | Sv39 页表、ELF 加载、内存范围来自 DTB、保留区管理 | 已完成 |
-| lab5 | 进程管理 | fork/exec/wait、shell、启动 hart 正确处理 | 待开始 |
+| lab5 | 进程管理 | fork/exec/wait、shell、启动 hart 正确处理 | 已完成 |
 | lab6 | 文件系统与 I/O | easy-fs、initrd 内存块设备、`/chosen` 取 initrd | 待开始 |
 | lab7 | 进程间通信 | pipe/signal 等 | 待开始 |
 | lab8 | 并发与同步 | 线程、互斥锁、信号量、条件变量 | 待开始 |

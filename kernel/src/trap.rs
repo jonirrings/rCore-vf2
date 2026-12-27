@@ -29,10 +29,15 @@ impl TrapFrame {
     }
 }
 
+const SYSCALL_READ: usize = 63;
 const SYSCALL_WRITE: usize = 64;
 const SYSCALL_EXIT: usize = 93;
 const SYSCALL_YIELD: usize = 124;
 const SYSCALL_GETTIMEOFDAY: usize = 169;
+const SYSCALL_GETPID: usize = 172;
+const SYSCALL_FORK: usize = 220;
+const SYSCALL_EXEC: usize = 221;
+const SYSCALL_WAITPID: usize = 260;
 
 global_asm!(r#"
 .section .text
@@ -269,6 +274,17 @@ fn handle_syscall(frame: &mut TrapFrame) {
     let a1 = frame.regs[11];
     let a2 = frame.regs[12];
     match id {
+        SYSCALL_READ => {
+            if a0 != 0 || a2 == 0 || !paging::is_user_writable(a1, a2) {
+                frame.regs[10] = (-1isize) as usize;
+            } else if let Some(c) = crate::sbi::console_getchar() {
+                unsafe { (a1 as *mut u8).write_volatile(c) };
+                frame.regs[10] = 1;
+            } else {
+                frame.regs[10] = 0;
+            }
+            frame.sepc += 4;
+        }
         SYSCALL_WRITE => {
             if !paging::is_user_mapped_range(a1, a2) {
                 crate::println!(
@@ -292,6 +308,48 @@ fn handle_syscall(frame: &mut TrapFrame) {
         SYSCALL_YIELD => {
             frame.sepc += 4;
             scheduler::schedule(frame);
+        }
+        SYSCALL_GETPID => {
+            frame.regs[10] = scheduler::current_pid();
+            frame.sepc += 4;
+        }
+        SYSCALL_FORK => {
+            scheduler::fork_current(frame);
+        }
+        SYSCALL_EXEC => {
+            let mut path = [0u8; 64];
+            let mut len = 0usize;
+            let mut valid = true;
+            loop {
+                if len >= path.len() - 1 || !paging::is_user_mapped(a0 + len) {
+                    valid = false;
+                    break;
+                }
+                let b = unsafe { *((a0 + len) as *const u8) };
+                if b == 0 {
+                    break;
+                }
+                path[len] = b;
+                len += 1;
+            }
+            if !valid {
+                frame.regs[10] = (-1isize) as usize;
+                frame.sepc += 4;
+                return;
+            }
+            match core::str::from_utf8(&path[..len]) {
+                Ok(name) => {
+                    scheduler::exec_current(frame, name);
+                    return;
+                }
+                Err(_) => {
+                    frame.regs[10] = (-1isize) as usize;
+                    frame.sepc += 4;
+                }
+            }
+        }
+        SYSCALL_WAITPID => {
+            scheduler::wait_current(frame, a0 as isize, a1);
         }
         SYSCALL_GETTIMEOFDAY => {
             if !paging::is_user_writable(a0, 2 * core::mem::size_of::<usize>()) {

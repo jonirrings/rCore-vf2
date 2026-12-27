@@ -10,6 +10,8 @@ const EID_BASE: usize = 0x10;
 const FID_BASE_SPEC_VERSION: usize = 0;
 const FID_BASE_PROBE_EXTENSION: usize = 3;
 
+const FID_CONSOLE_READ: usize = 1;
+
 const EID_TIME: usize = 0x5449_4d45;
 const EID_SRST: usize = 0x5352_5354;
 const EID_DBCN: usize = 0x4442_434e;
@@ -18,6 +20,7 @@ const FID_CONSOLE_WRITE_BYTE: usize = 2;
 
 const EID_LEGACY_SET_TIMER: usize = 0x00;
 const EID_LEGACY_CONSOLE_PUTCHAR: usize = 0x01;
+const EID_LEGACY_CONSOLE_GETCHAR: usize = 0x02;
 
 static USE_DBCN: AtomicBool = AtomicBool::new(true);
 static HAS_TIME: AtomicBool = AtomicBool::new(false);
@@ -64,6 +67,29 @@ fn sbi_call(eid: usize, fid: usize, arg0: usize, arg1: usize) -> (isize, isize) 
     (err, value)
 }
 
+#[inline(always)]
+fn sbi_call3(
+    eid: usize,
+    fid: usize,
+    arg0: usize,
+    arg1: usize,
+    arg2: usize,
+) -> (isize, isize) {
+    let (err, value): (isize, isize);
+    unsafe {
+        asm!(
+            "ecall",
+            inlateout("a0") arg0 => err,
+            inlateout("a1") arg1 => value,
+            in("a2") arg2,
+            in("a6") fid,
+            in("a7") eid,
+            options(nostack, preserves_flags)
+        );
+    }
+    (err, value)
+}
+
 fn probe_extension(eid: usize) -> bool {
     let (err, value) = sbi_call(EID_BASE, FID_BASE_PROBE_EXTENSION, eid, 0);
     err == 0 && value == 1
@@ -96,6 +122,27 @@ pub fn console_putchar(c: usize) {
         let _ = sbi_call(EID_DBCN, FID_CONSOLE_WRITE_BYTE, c & 0xff, 0);
     } else {
         let _ = sbi_call(EID_LEGACY_CONSOLE_PUTCHAR, 0, c & 0xff, 0);
+    }
+}
+
+/// Read one byte from the console if available.
+pub fn console_getchar() -> Option<u8> {
+    if USE_DBCN.load(Ordering::Relaxed) {
+        let mut byte = 0u8;
+        let buf = &mut byte as *mut u8 as usize;
+        let (err, count) = sbi_call3(EID_DBCN, FID_CONSOLE_READ, 1, buf, 0);
+        if err == 0 && count == 1 {
+            let b = unsafe { core::ptr::read_volatile(&byte) };
+            return Some(b);
+        }
+        None
+    } else {
+        let (ret, _) = sbi_call(EID_LEGACY_CONSOLE_GETCHAR, 0, 0, 0);
+        if (0..=255).contains(&ret) {
+            Some(ret as u8)
+        } else {
+            None
+        }
     }
 }
 

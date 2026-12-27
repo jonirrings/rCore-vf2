@@ -18,12 +18,13 @@
 - [x] lab4：DTB 内存/保留区解析、256MB 管理窗口、位图物理页分配器
 - [x] lab4：Sv39 内核恒等映射、每任务独立页表与 satp 切换、ELF64 加载
 - [x] lab4：用户态页错误隔离与自动化测试
+- [x] lab5：进程表、PID、fork 地址空间复制、exec ELF 替换、waitpid 阻塞/唤醒与子进程回收
+- [x] lab5：交互式 shell、控制台输入、进程级页表切换与自动化测试
 
 ## 待完成
 
 ### QEMU
 
-- [ ] lab5：进程与 shell
 - [ ] lab6：easy-fs + initrd 内存块设备
 - [ ] lab7：进程间通信
 - [ ] lab8：并发与同步
@@ -39,4 +40,4 @@
 
 ## 当前问题
 
-- 无。`lab4` 已通过 QEMU 自动测试（Sv39、DTB 保留区、ELF 加载和用户页错误）。
+- 无。`lab5` 已通过 QEMU 自动测试（交互 shell、fork/exec/waitpid、异常子进程回收）。

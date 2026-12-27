@@ -136,6 +136,16 @@ pub fn init(fdt: &FdtInfo, dtb_addr: usize) -> PmmInfo {
     PmmInfo { end }
 }
 
+/// Free one 4K physical frame previously returned by `alloc_frame`.
+pub fn free_frame(addr: usize) {
+    let s = pmm();
+    if addr < s.base || addr >= s.end || (addr - s.base) % PAGE_SIZE != 0 {
+        return;
+    }
+    let i = (addr - s.base) / PAGE_SIZE;
+    s.bitmap[i / 64] &= !(1u64 << (i % 64));
+}
+
 /// Allocate and zero one 4K physical frame.
 pub fn alloc_frame() -> Option<usize> {
     let s = pmm();

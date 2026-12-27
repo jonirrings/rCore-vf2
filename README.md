@@ -34,6 +34,12 @@
   - Sv39 页表：内核恒等映射内核与可管理物理窗口，每个任务独立用户页表并切换 `satp`
   - 应用改为 ELF64，统一链接在用户虚拟地址 `0x10000`，加载器映射 PT_LOAD 段和用户栈；任务间物理页完全隔离
   - 用户非法访问触发页错误（如 `store/AMO page fault`）并只终止当前任务
+- `lab5` 已完成：
+  - 内核启动 PID 1 的交互式 shell；用户输入通过 SBI DBCN console read 读入
+  - 实现进程表、`getpid(172)`、`fork(220)`、`exec(221)`、`waitpid(260)`，以及 `read(63)` 控制台输入
+  - `fork` 复制当前进程的 Sv39 用户页表与全部用户页；`exec` 从内嵌 ELF 表按名称加载新镜像并释放旧地址空间
+  - `waitpid` 支持阻塞等待、子进程退出唤醒、退出码写回和僵尸进程回收
+  - shell 可依次运行 hello、power、yield、sleep 和异常测试程序，异常子进程不影响父 shell
 - 后续实验按 [docs/ROADMAP.md](docs/ROADMAP.md) 顺序推进。
 
 ## 环境
@@ -55,7 +61,7 @@ cargo xtask build
 # 在 QEMU 运行
 cargo xtask run
 
-# 自动跑当前（lab4）输出检查
+# 自动跑当前（lab5）输出检查（通过 QEMU stdin 向 shell 输入命令）
 cargo xtask test
 
 # 启动带 GDB stub 的 QEMU（默认 -s -S，等待 :1234）

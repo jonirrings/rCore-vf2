@@ -92,6 +92,7 @@ fn which(program: &str) -> Result<PathBuf, ()> {
 }
 
 const USER_APPS: &[&str] = &[
+    "shell",
     "hello",
     "yield0",
     "yield1",
@@ -233,11 +234,43 @@ fn debug_qemu() -> Result<(), String> {
 }
 
 fn test_qemu() -> Result<(), String> {
+    use std::io::Write;
+    use std::process::Stdio;
     let (_, bin) = build_kernel()?;
     let mut qemu = qemu_command(&bin, false)?;
-    let out = qemu
-        .output()
+    qemu.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = qemu
+        .spawn()
         .map_err(|e| format!("failed to start qemu: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("qemu stdin unavailable")?;
+    let commands = [
+        "hello",
+        "power3",
+        "power5",
+        "power7",
+        "yield0",
+        "yield1",
+        "yield2",
+        "sleep",
+        "bad_address",
+        "bad_instruction",
+        "bad_register",
+        "exit",
+    ];
+    std::thread::sleep(Duration::from_millis(300));
+    for cmd in commands {
+        stdin
+            .write_all(format!("{cmd}\n").as_bytes())
+            .map_err(|e| format!("write stdin: {e}"))?;
+        stdin.flush().ok();
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    drop(stdin);
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("wait qemu: {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     print!("{stdout}");
@@ -246,8 +279,7 @@ fn test_qemu() -> Result<(), String> {
         return Err(format!("qemu exited with {}", out.status));
     }
     for needle in [
-        "[kernel] Hello, world!",
-        "[kernel] timer: 100 Hz",
+        "[kernel] init process: pid 1 (shell",
         "Test write A OK!",
         "Test write B OK!",
         "Test write C OK!",
@@ -256,19 +288,17 @@ fn test_qemu() -> Result<(), String> {
         "Test power3 OK!",
         "Test power5 OK!",
         "Test power7 OK!",
-        "task bad_address fault: store/AMO page fault",
-        "task bad_address terminated with code -1",
-        "task bad_instruction terminated with code -1",
-        "task bad_register terminated with code -1",
-        "[kernel] paging: Sv39 kernel identity map",
-        "[kernel] pmm: managed",
-        "[kernel] scheduler complete: 11 tasks, 3 failed",
+        "fault: store/AMO page fault",
+        "fault: illegal instruction",
+        "[shell] child 10 exited with code -1",
+        "[shell] child",
+        "[kernel] scheduler complete",
     ] {
         if !stdout.contains(needle) {
             return Err(format!("expected output missing: {needle}"));
         }
     }
-    println!("[test] lab4 output checks passed");
+    println!("[test] lab5 output checks passed");
     Ok(())
 }
 

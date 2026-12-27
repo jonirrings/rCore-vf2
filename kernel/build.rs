@@ -3,6 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 
 const APPS: &[&str] = &[
+    "shell",
     "hello",
     "yield0",
     "yield1",

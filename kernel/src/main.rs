@@ -22,7 +22,6 @@ mod trap;
 
 global_asm!(include_str!("entry.asm"));
 
-include!(concat!(env!("OUT_DIR"), "/apps.rs"));
 
 /// Clear the BSS segment.
 pub fn clear_bss() {
@@ -75,5 +74,5 @@ pub extern "C" fn rust_main(hart_id: usize, dtb_addr: usize) -> ! {
         caps.srst
     );
 
-    scheduler::run_all(APPS);
+    scheduler::run_all();
 }

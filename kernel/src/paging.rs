@@ -194,7 +194,88 @@ pub fn is_user_writable(va: usize, len: usize) -> bool {
     true
 }
 
-/// Translate a virtual address using the active user page table (debug helper).
+fn clone_walk(
+    src_table: usize,
+    new_root: usize,
+    level: usize,
+    va_prefix: usize,
+) -> bool {
+    let entries = src_table as *const usize;
+    for i in 0..512 {
+        let pte = unsafe { *entries.add(i) };
+        if pte & PTE_V == 0 {
+            continue;
+        }
+        let va = va_prefix | (i << (12 + 9 * level));
+        let is_leaf = pte & (PTE_R | PTE_W | PTE_X) != 0;
+        if is_leaf {
+            if level == 0 && pte & PTE_U != 0 {
+                let Some(frame) = pmm::alloc_frame() else {
+                    return false;
+                };
+                let src_pa = pte_pa(pte);
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        src_pa as *const u8,
+                        frame as *mut u8,
+                        PAGE_SIZE,
+                    );
+                }
+                let flags = pte & (PTE_R | PTE_W | PTE_X | PTE_U);
+                if !map_page(new_root, va, frame, flags) {
+                    return false;
+                }
+            }
+        } else if level > 0 {
+            let child = pte_pa(pte);
+            if !clone_walk(child, new_root, level - 1, va) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Clone all user mappings from `src_root` into a fresh address space.
+pub fn clone_user_space(src_root: usize) -> Option<usize> {
+    let new_root = create_user_root()?;
+    if !clone_walk(src_root, new_root, 2, 0) {
+        free_user_space(new_root);
+        return None;
+    }
+    Some(new_root)
+}
+
+fn free_walk(table: usize, level: usize) {
+    let entries = table as *mut usize;
+    for i in 0..512 {
+        let pte = unsafe { *entries.add(i) };
+        if pte & PTE_V == 0 {
+            continue;
+        }
+        let is_leaf = pte & (PTE_R | PTE_W | PTE_X) != 0;
+        if is_leaf {
+            if level == 0 && pte & PTE_U != 0 {
+                pmm::free_frame(pte_pa(pte));
+            }
+        } else if level > 0 {
+            let child = pte_pa(pte);
+            free_walk(child, level - 1);
+            pmm::free_frame(child);
+        }
+    }
+}
+
+/// Free all user frames and page tables owned by a task address space.
+pub fn free_user_space(root: usize) {
+    if root == 0 {
+        return;
+    }
+    free_walk(root, 2);
+    pmm::free_frame(root);
+}
+
+/// Translate a virtual address using the active user page table (debug helper)./// Translate a virtual address using the active user page table (debug helper).
 #[allow(dead_code)]
 pub fn translate(va: usize) -> Option<usize> {
     let root = ACTIVE_ROOT.load(Ordering::Relaxed);
