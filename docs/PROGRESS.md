@@ -25,12 +25,13 @@
 - [x] lab6：shell `ls`/`cat`，应用 ELF 改由根文件系统加载
 - [x] lab7：管道与阻塞读/写唤醒、fd 引用计数、fork 继承与 close 回收
 - [x] lab7：用户信号 sigaction/kill/sigprocmask/sigreturn 与测试应用
+- [x] lab8：共享地址空间线程、每线程用户栈、gettid/waittid
+- [x] lab8：互斥锁、信号量、条件变量（阻塞/唤醒）与测试应用
 
 ## 待完成
 
 ### QEMU
 
-- [ ] lab8：并发与同步
 - [ ] QEMU 全章节自动测试
 
 ### VF2
@@ -43,4 +44,4 @@
 
 ## 当前问题
 
-- 无。`lab7` 已通过 QEMU 自动测试（管道、阻塞唤醒、信号处理）。
+- 无。`lab8` 已通过 QEMU 自动测试（线程、互斥锁、信号量、条件变量）；QEMU 阶段全部实验完成，下一步进入 VF2 阶段。

@@ -51,7 +51,12 @@
   - fork 继承管道端点并增加引用，close/exit/exec 正确减少引用并唤醒对端
   - 信号：`kill(129)`、`sigaction(134)`、`sigprocmask(135)`、`sigreturn(139)`，支持用户态信号处理函数和默认终止
   - 新增测试应用 `pipetest`、`pipe_large`、`signal`
-- 后续实验按 [docs/ROADMAP.md](docs/ROADMAP.md) 顺序推进。
+- `lab8` 已完成：
+  - 线程共享当前进程页表，新线程在 `0x20000000` 起的独立线程栈区分配 8 页用户栈
+  - `thread_create(460)`、`waittid(462)`、`gettid(178)`；线程退出后由创建者回收
+  - 互斥锁 `mutex_create/lock/unlock`（阻塞等待与唤醒）、信号量 `semaphore_create/up/down`、条件变量 `condvar_create/wait/signal`（释放/重新获取互斥锁）
+  - 新增 `threads`、`mutex`、`semaphore`、`condvar` 测试应用；单核基线
+- QEMU 阶段 `lab0`–`lab8` 全部完成，下一步准备 VF2 上板。
 
 ## 环境
 
@@ -72,7 +77,7 @@ cargo xtask build
 # 在 QEMU 运行
 cargo xtask run
 
-# 自动跑当前（lab7）输出检查（通过 QEMU stdin 向 shell 输入命令）
+# 自动跑当前（lab8）输出检查（通过 QEMU stdin 向 shell 输入命令）
 cargo xtask test
 
 # 启动带 GDB stub 的 QEMU（默认 -s -S，等待 :1234）

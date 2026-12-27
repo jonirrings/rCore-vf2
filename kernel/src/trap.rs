@@ -38,6 +38,7 @@ const SYSCALL_EXIT: usize = 93;
 const SYSCALL_YIELD: usize = 124;
 const SYSCALL_GETTIMEOFDAY: usize = 169;
 const SYSCALL_GETPID: usize = 172;
+const SYSCALL_GETTID: usize = 178;
 const SYSCALL_FORK: usize = 220;
 const SYSCALL_EXEC: usize = 221;
 const SYSCALL_WAITPID: usize = 260;
@@ -45,6 +46,18 @@ const SYSCALL_KILL: usize = 129;
 const SYSCALL_SIGACTION: usize = 134;
 const SYSCALL_SIGPROCMASK: usize = 135;
 const SYSCALL_SIGRETURN: usize = 139;
+const SYSCALL_THREAD_CREATE: usize = 460;
+const SYSCALL_WAITTID: usize = 462;
+const SYSCALL_MUTEX_CREATE: usize = 463;
+const SYSCALL_MUTEX_LOCK: usize = 464;
+const SYSCALL_MUTEX_UNLOCK: usize = 466;
+const SYSCALL_SEM_CREATE: usize = 467;
+const SYSCALL_SEM_UP: usize = 468;
+const SYSCALL_DEADLOCK_DETECT: usize = 469;
+const SYSCALL_SEM_DOWN: usize = 470;
+const SYSCALL_COND_CREATE: usize = 471;
+const SYSCALL_COND_SIGNAL: usize = 472;
+const SYSCALL_COND_WAIT: usize = 473;
 const SYSCALL_LIST: usize = 500;
 
 global_asm!(r#"
@@ -412,6 +425,67 @@ fn handle_syscall(frame: &mut TrapFrame) {
             frame.regs[10] = scheduler::current_pid();
             frame.sepc += 4;
         }
+        SYSCALL_GETTID => {
+            frame.regs[10] = scheduler::current_tid();
+            frame.sepc += 4;
+        }
+        SYSCALL_THREAD_CREATE => {
+            frame.regs[10] = scheduler::thread_create_current(a0, a1) as usize;
+            frame.sepc += 4;
+        }
+        SYSCALL_WAITTID => {
+            scheduler::waittid_current(frame, a0);
+            return;
+        }
+        SYSCALL_MUTEX_CREATE => {
+            frame.regs[10] = scheduler::mutex_create_current(a0 != 0) as usize;
+            frame.sepc += 4;
+        }
+        SYSCALL_MUTEX_LOCK => match scheduler::mutex_lock_current(frame, a0) {
+            scheduler::IoResult::Done(n) => {
+                frame.regs[10] = n as usize;
+                frame.sepc += 4;
+            }
+            scheduler::IoResult::Blocked => return,
+        },
+        SYSCALL_MUTEX_UNLOCK => {
+            frame.regs[10] = scheduler::mutex_unlock_current(a0) as usize;
+            frame.sepc += 4;
+        }
+        SYSCALL_SEM_CREATE => {
+            frame.regs[10] = scheduler::sem_create_current(a0) as usize;
+            frame.sepc += 4;
+        }
+        SYSCALL_SEM_UP => {
+            frame.regs[10] = scheduler::sem_up_current(a0) as usize;
+            frame.sepc += 4;
+        }
+        SYSCALL_SEM_DOWN => match scheduler::sem_down_current(frame, a0) {
+            scheduler::IoResult::Done(n) => {
+                frame.regs[10] = n as usize;
+                frame.sepc += 4;
+            }
+            scheduler::IoResult::Blocked => return,
+        },
+        SYSCALL_DEADLOCK_DETECT => {
+            frame.regs[10] = 0;
+            frame.sepc += 4;
+        }
+        SYSCALL_COND_CREATE => {
+            frame.regs[10] = scheduler::condvar_create_current() as usize;
+            frame.sepc += 4;
+        }
+        SYSCALL_COND_SIGNAL => {
+            frame.regs[10] = scheduler::condvar_signal_current(a0) as usize;
+            frame.sepc += 4;
+        }
+        SYSCALL_COND_WAIT => match scheduler::condvar_wait_current(frame, a0, a1) {
+            scheduler::IoResult::Done(n) => {
+                frame.regs[10] = n as usize;
+                frame.sepc += 4;
+            }
+            scheduler::IoResult::Blocked => return,
+        },
         SYSCALL_FORK => {
             scheduler::fork_current(frame);
         }

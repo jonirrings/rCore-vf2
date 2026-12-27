@@ -98,6 +98,18 @@
 - **信号**：进程保存 32 个信号处理函数、信号屏蔽字、pending 位图以及最多 4 层信号处理保存的 TrapFrame。`kill` 设置目标 pending 并唤醒阻塞目标；在系统调用/定时器陷入返回前 `deliver_signals` 取最小 pending 信号：处理函数为 0 默认终止，为 1 忽略，否则保存当前帧、设置 `sepc=handler`、`a0=信号号`；`sigreturn` 恢复保存帧和屏蔽字。`sigaction` 读写用户 `SignalAction`（handler 与 mask，16 字节布局），`sigprocmask` 设置屏蔽字。
 - **测试应用**：`pipetest`（双向管道字符串传递与 fork/wait）、`pipe_large`（3000 字节跨进程管道传输）、`signal`（用户处理函数 + sigreturn）。
 
+## lab8 新增内容
+
+- **线程**：`scheduler.rs` 新增 `thread_create_current/waittid_current/current_tid`。线程与创建进程共享根页表和地址空间，`Process.is_thread=true`，`parent` 记录创建者 TID，`tgid` 为进程组（主进程 PID）。每个线程槽在虚拟地址 `0x20000000` 起按槽位分配 8 页（32KB）用户栈并映射到共享页表；`thread_create` 复制父线程 TrapFrame 状态，`sepc=entry`、`a0=arg`、`sp=线程栈顶`。
+- **回收**：线程退出变为 Zombie；`waittid` 回收后返回退出码；`waitpid` 跳过线程，`waittid` 只匹配线程；新增 `release_root_if_unused`，只有共享该根页表的全部任务都退出后才释放用户地址空间。主进程 `getpid` 返回 tgid，`gettid` 返回当前 TID。
+- **同步原语**：固定 16 个槽位的全局同步表：
+  - 互斥锁：`mutex_create(463)`/`mutex_lock(464)`/`mutex_unlock(466)`。锁被占用时保存 TrapFrame、`Blocked` 并切换；不推进 ecall PC，唤醒后在用户态重试；解锁唤醒下一个等待者。`blocking` 参数暂统一按阻塞实现。
+  - 信号量：`semaphore_create(467)`/`up(468)`/`down(470)`。计数为 0 时 `down` 阻塞并重试；`up` 增加计数并唤醒一个等待者。
+  - 条件变量：`condvar_create(471)`/`wait(473)`/`signal(472)`。`wait` 释放关联互斥锁并把当前帧推进到系统调用之后再阻塞；`signal` 若互斥锁空闲则直接转移锁并唤醒，否则标记为 `wait_sync=4` 等待互斥锁；`mutex_unlock` 将锁直接转移给这类 waiter（其 ecall 已返回）。
+  - `enable_deadlock_detect(469)` 目前为兼容桩，返回 0，未实现死锁检测算法。
+- **测试应用**：`threads`（3 线程创建/退出码回收）、`mutex`（4 线程 ×100 次递增校验 400）、`semaphore`（2 线程阻塞等待双 up 唤醒）、`condvar`（等待标志、signal 后重新获取互斥锁）。
+- 同步对象为全局表项，进程退出时暂不回收同步 ID；单核实现，无 SMP/自旋锁并发。
+
 ## 后续目标结构
 
 随着实验推进逐步拆分，不预先创建空模块：

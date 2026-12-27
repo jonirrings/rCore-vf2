@@ -10,6 +10,7 @@ use crate::config::{MAX_TASKS, USER_STACK_TOP};
 use crate::fs::{self, FileInfo};
 use crate::loader;
 use crate::paging;
+use crate::pmm;
 use crate::trap::{self, TrapFrame};
 
 const MAX_FD: usize = 16;
@@ -68,6 +69,62 @@ const EMPTY_SIGNAL_SAVED: SignalSaved = SignalSaved {
     mask: 0,
 };
 
+const MAX_SYNC: usize = 16;
+const THREAD_STACK_REGION: usize = 0x2000_0000;
+const THREAD_STACK_STRIDE: usize = 0x2_0000;
+const THREAD_STACK_PAGES: usize = 8;
+
+#[derive(Clone, Copy)]
+struct Mutex {
+    used: bool,
+    locked: bool,
+    owner: usize,
+    blocking: bool,
+}
+
+const EMPTY_MUTEX: Mutex = Mutex {
+    used: false,
+    locked: false,
+    owner: 0,
+    blocking: false,
+};
+
+#[derive(Clone, Copy)]
+struct Semaphore {
+    used: bool,
+    count: usize,
+}
+
+const EMPTY_SEM: Semaphore = Semaphore {
+    used: false,
+    count: 0,
+};
+
+#[derive(Clone, Copy)]
+struct Condvar {
+    used: bool,
+}
+
+const EMPTY_COND: Condvar = Condvar { used: false };
+
+struct SyncState {
+    mutexes: [Mutex; MAX_SYNC],
+    sems: [Semaphore; MAX_SYNC],
+    conds: [Condvar; MAX_SYNC],
+}
+
+struct SyncGlobal(UnsafeCell<SyncState>);
+unsafe impl Sync for SyncGlobal {}
+static SYNC: SyncGlobal = SyncGlobal(UnsafeCell::new(SyncState {
+    mutexes: [EMPTY_MUTEX; MAX_SYNC],
+    sems: [EMPTY_SEM; MAX_SYNC],
+    conds: [EMPTY_COND; MAX_SYNC],
+}));
+
+fn syncs() -> &'static mut SyncState {
+    unsafe { &mut *SYNC.0.get() }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProcState {
     Unused,
@@ -96,6 +153,12 @@ struct Process {
     sig_pending: u32,
     sig_saved: [SignalSaved; MAX_SIGDEPTH],
     sig_depth: usize,
+    tgid: usize,
+    is_thread: bool,
+    wait_is_tid: bool,
+    wait_sync: u8,
+    wait_sync_id: i16,
+    wait_mutex_id: i16,
 }
 
 const EMPTY_PROC: Process = Process {
@@ -116,6 +179,12 @@ const EMPTY_PROC: Process = Process {
     sig_pending: 0,
     sig_saved: [EMPTY_SIGNAL_SAVED; MAX_SIGDEPTH],
     sig_depth: 0,
+    tgid: 0,
+    is_thread: false,
+    wait_is_tid: false,
+    wait_sync: 0,
+    wait_sync_id: -1,
+    wait_mutex_id: -1,
 };
 
 struct Scheduler {
@@ -188,7 +257,7 @@ pub fn schedule(frame: &mut TrapFrame) {
     }
 }
 
-fn wake_parent_of_exit(s: &mut Scheduler, child_pid: usize, parent_pid: usize, code: i32) -> Option<(usize, usize)> {
+fn wake_parent_of_exit(s: &mut Scheduler, child_pid: usize, child_is_thread: bool, parent_pid: usize, code: i32) -> Option<(usize, usize)> {
     if parent_pid == 0 {
         return None;
     }
@@ -197,11 +266,17 @@ fn wake_parent_of_exit(s: &mut Scheduler, child_pid: usize, parent_pid: usize, c
             continue;
         }
         if s.procs[i].state == ProcState::Blocked
-            && (s.procs[i].wait_pid == -1 || s.procs[i].wait_pid == child_pid as isize)
+            && s.procs[i].wait_sync == 0
+            && ((s.procs[i].wait_is_tid && child_is_thread && s.procs[i].wait_pid == child_pid as isize)
+                || (!s.procs[i].wait_is_tid && !child_is_thread && (s.procs[i].wait_pid == -1 || s.procs[i].wait_pid == child_pid as isize)))
         {
             let ptr = s.procs[i].wait_ptr;
-            let _ = code;
-            s.procs[i].frame.regs[10] = child_pid;
+            if s.procs[i].wait_is_tid {
+                s.procs[i].frame.regs[10] = code as usize;
+            } else {
+                s.procs[i].frame.regs[10] = child_pid;
+            }
+            s.procs[i].wait_is_tid = false;
             s.procs[i].wait_pid = 0;
             s.procs[i].wait_ptr = 0;
             s.procs[i].state = ProcState::Ready;
@@ -210,6 +285,18 @@ fn wake_parent_of_exit(s: &mut Scheduler, child_pid: usize, parent_pid: usize, c
         break;
     }
     None
+}
+
+fn release_root_if_unused(s: &Scheduler, root: usize) {
+    if root == 0 {
+        return;
+    }
+    for p in s.procs.iter() {
+        if p.state != ProcState::Unused && p.root == root {
+            return;
+        }
+    }
+    paging::free_user_space(root);
 }
 
 fn terminate_current(frame: &mut TrapFrame, code: i32) {
@@ -239,7 +326,7 @@ fn terminate_current(frame: &mut TrapFrame, code: i32) {
             }
         }
     }
-    let woken = wake_parent_of_exit(s, pid, parent, code);
+    let woken = wake_parent_of_exit(s, pid, s.procs[cur].is_thread, parent, code);
     let old_root = s.procs[cur].root;
     if woken.is_some() {
         // The waiting parent has received the status directly; reap now but
@@ -251,13 +338,15 @@ fn terminate_current(frame: &mut TrapFrame, code: i32) {
         Some(next) => {
             switch_to(s, next, frame);
             if let Some((_pidx, ptr)) = woken {
-                // Parent page table is active now; write the exit status via
-                // the user mapping (SUM=1 is set in task sstatus).
-                unsafe {
-                    core::arch::asm!("csrs sstatus, {}", in(reg) (1usize << 18), options(nomem, nostack, preserves_flags));
-                    (ptr as *mut i32).write_volatile(code);
+                if ptr != 0 {
+                    // Parent page table is active now; write the exit status via
+                    // the user mapping (SUM=1 is set in task sstatus).
+                    unsafe {
+                        core::arch::asm!("csrs sstatus, {}", in(reg) (1usize << 18), options(nomem, nostack, preserves_flags));
+                        (ptr as *mut i32).write_volatile(code);
+                    }
                 }
-                paging::free_user_space(old_root);
+                release_root_if_unused(s, old_root);
             }
         }
         None => unsafe { trap::kernel_resume(0) },
@@ -343,6 +432,12 @@ pub fn fork_current(frame: &mut TrapFrame) {
         sig_pending: 0,
         sig_saved: [EMPTY_SIGNAL_SAVED; MAX_SIGDEPTH],
         sig_depth: 0,
+        tgid: pid,
+        is_thread: false,
+        wait_is_tid: false,
+        wait_sync: 0,
+        wait_sync_id: -1,
+        wait_mutex_id: -1,
     };
     increment_pipe_refs(&parent_files);
     s.total += 1;
@@ -384,6 +479,10 @@ pub fn exec_current(frame: &mut TrapFrame, name: &str) -> bool {
         "pipetest" => "pipetest",
         "pipe_large" => "pipe_large",
         "signal" => "signal",
+        "threads" => "threads",
+        "mutex" => "mutex",
+        "semaphore" => "semaphore",
+        "condvar" => "condvar",
         _ => "app",
     };
     let s = sched();
@@ -396,6 +495,10 @@ pub fn exec_current(frame: &mut TrapFrame, name: &str) -> bool {
     s.procs[cur].sig_mask = 0;
     s.procs[cur].sig_pending = 0;
     s.procs[cur].sig_depth = 0;
+    s.procs[cur].wait_is_tid = false;
+    s.procs[cur].wait_sync = 0;
+    s.procs[cur].wait_sync_id = -1;
+    s.procs[cur].wait_mutex_id = -1;
     *frame = new_frame;
     paging::activate(loaded.root);
     paging::free_user_space(old_root);
@@ -417,6 +520,7 @@ pub fn wait_current(frame: &mut TrapFrame, target: isize, code_ptr: usize) {
     for i in 0..MAX_TASKS {
         let p = &s.procs[i];
         if p.state == ProcState::Zombie
+            && !p.is_thread
             && p.parent == pid
             && (target == -1 || p.pid == target as usize)
         {
@@ -427,7 +531,7 @@ pub fn wait_current(frame: &mut TrapFrame, target: isize, code_ptr: usize) {
             unsafe {
                 (code_ptr as *mut i32).write_volatile(code);
             }
-            paging::free_user_space(root);
+            release_root_if_unused(s, root);
             frame.regs[10] = child_pid;
             frame.sepc += 4;
             return;
@@ -439,6 +543,7 @@ pub fn wait_current(frame: &mut TrapFrame, target: isize, code_ptr: usize) {
         let p = &s.procs[i];
         if p.state != ProcState::Unused
             && p.state != ProcState::Zombie
+            && !p.is_thread
             && p.parent == pid
             && (target == -1 || p.pid == target as usize)
         {
@@ -457,6 +562,8 @@ pub fn wait_current(frame: &mut TrapFrame, target: isize, code_ptr: usize) {
     s.procs[cur].state = ProcState::Blocked;
     s.procs[cur].wait_pid = target;
     s.procs[cur].wait_ptr = code_ptr;
+    s.procs[cur].wait_is_tid = false;
+    s.procs[cur].wait_sync = 0;
     match pick_next(s) {
         Some(next) => switch_to(s, next, frame),
         None => unsafe { trap::kernel_resume(0) },
@@ -614,6 +721,8 @@ fn block_on_pipe(frame: &mut TrapFrame, pipe_id: usize, write: bool) {
     s.procs[cur].wait_write = write;
     s.procs[cur].wait_pid = 0;
     s.procs[cur].wait_ptr = 0;
+    s.procs[cur].wait_is_tid = false;
+    s.procs[cur].wait_sync = 0;
     match pick_next(s) {
         Some(next) => switch_to(s, next, frame),
         None => unsafe { trap::kernel_resume(0) },
@@ -717,6 +826,7 @@ pub fn kill_current(pid: usize, sig: usize) -> isize {
         s.procs[idx].state = ProcState::Ready;
         s.procs[idx].wait_pipe = -1;
         s.procs[idx].wait_pid = 0;
+        s.procs[idx].wait_sync = 0;
     }
     0
 }
@@ -805,8 +915,336 @@ pub fn deliver_signals(frame: &mut TrapFrame) {
     frame.regs[10] = sig;
 }
 
-/// Return the current process id./// Return the current process id.
+/// Return the current process id./// Create a new thread sharing the current address space.
+pub fn thread_create_current(entry: usize, arg: usize) -> isize {
+    let s = sched();
+    let cur = s.current;
+    let Some(slot) = alloc_slot(s) else {
+        return -1;
+    };
+    let root = s.procs[cur].root;
+    let tgid = s.procs[cur].tgid;
+    let parent_pid = s.procs[cur].pid;
+    let mut files = s.procs[cur].files;
+    let actions = s.procs[cur].sig_actions;
+    let mask = s.procs[cur].sig_mask;
+    let stack_top = THREAD_STACK_REGION + (slot + 1) * THREAD_STACK_STRIDE - 16;
+    for i in 0..THREAD_STACK_PAGES {
+        let Some(frame) = pmm::alloc_frame() else {
+            return -1;
+        };
+        let va = stack_top + 16 - (i + 1) * pmm::PAGE_SIZE;
+        if !paging::map_user_page(root, va, frame, true, true, false) {
+            return -1;
+        }
+    }
+    paging::activate(root);
+    let tid = s.next_pid;
+    s.next_pid += 1;
+    increment_pipe_refs(&files);
+    let mut frame = TrapFrame::zero();
+    frame.regs[2] = stack_top;
+    frame.sepc = entry;
+    frame.regs[10] = arg;
+    frame.sstatus = trap::user_initial_sstatus();
+    let _ = &mut files;
+    s.procs[slot] = Process {
+        frame,
+        state: ProcState::Ready,
+        pid: tid,
+        parent: parent_pid,
+        name: "thread",
+        root,
+        exit_code: 0,
+        wait_pid: 0,
+        wait_ptr: 0,
+        wait_pipe: -1,
+        wait_write: false,
+        files,
+        sig_actions: actions,
+        sig_mask: mask,
+        sig_pending: 0,
+        sig_saved: [EMPTY_SIGNAL_SAVED; MAX_SIGDEPTH],
+        sig_depth: 0,
+        tgid,
+        is_thread: true,
+        wait_is_tid: false,
+        wait_sync: 0,
+        wait_sync_id: -1,
+        wait_mutex_id: -1,
+    };
+    s.total += 1;
+    crate::println!("[kernel] thread_create: tid {} in tgid {}", tid, tgid);
+    tid as isize
+}
+
+/// Wait for a thread and return its exit code.
+pub fn waittid_current(frame: &mut TrapFrame, tid: usize) {
+    let s = sched();
+    let cur = s.current;
+    // Reap an already-zombie thread.
+    for i in 0..MAX_TASKS {
+        let p = &s.procs[i];
+        if p.state == ProcState::Zombie && p.is_thread && p.pid == tid {
+            let code = p.exit_code;
+            let root = p.root;
+            s.procs[i] = EMPTY_PROC;
+            release_root_if_unused(s, root);
+            frame.regs[10] = code as usize;
+            frame.sepc += 4;
+            return;
+        }
+    }
+    let mut found = false;
+    for i in 0..MAX_TASKS {
+        let p = &s.procs[i];
+        if p.state != ProcState::Unused && p.state != ProcState::Zombie && p.is_thread && p.pid == tid {
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        frame.regs[10] = (-1isize) as usize;
+        frame.sepc += 4;
+        return;
+    }
+    frame.sepc += 4;
+    s.procs[cur].wait_pid = tid as isize;
+    s.procs[cur].wait_ptr = 0;
+    s.procs[cur].wait_is_tid = true;
+    s.procs[cur].wait_sync = 0;
+    s.procs[cur].wait_pipe = -1;
+    s.procs[cur].frame = *frame;
+    s.procs[cur].state = ProcState::Blocked;
+    match pick_next(s) {
+        Some(next) => switch_to(s, next, frame),
+        None => unsafe { trap::kernel_resume(0) },
+    }
+}
+
+pub fn mutex_create_current(blocking: bool) -> isize {
+    let sy = syncs();
+    for i in 0..MAX_SYNC {
+        if !sy.mutexes[i].used {
+            sy.mutexes[i] = EMPTY_MUTEX;
+            sy.mutexes[i].used = true;
+            sy.mutexes[i].blocking = blocking;
+            return i as isize;
+        }
+    }
+    -1
+}
+
+pub fn mutex_lock_current(frame: &mut TrapFrame, id: usize) -> IoResult {
+    if id >= MAX_SYNC || !syncs().mutexes[id].used {
+        return IoResult::Done(-1);
+    }
+    let s = sched();
+    let cur = s.current;
+    let tid = s.procs[cur].pid;
+    {
+        let m = &mut syncs().mutexes[id];
+        if !m.locked {
+            m.locked = true;
+            m.owner = tid;
+            return IoResult::Done(0);
+        }
+    }
+    s.procs[cur].frame = *frame;
+    s.procs[cur].state = ProcState::Blocked;
+    s.procs[cur].wait_sync = 1;
+    s.procs[cur].wait_sync_id = id as i16;
+    s.procs[cur].wait_pid = 0;
+    s.procs[cur].wait_pipe = -1;
+    match pick_next(s) {
+        Some(next) => switch_to(s, next, frame),
+        None => unsafe { trap::kernel_resume(0) },
+    }
+    IoResult::Blocked
+}
+
+fn wake_mutex_waiters(id: usize) {
+    let s = sched();
+    // Prefer a waiter that was signaled by a condvar and needs the mutex
+    // transferred directly (its syscall already returned).
+    for i in 0..MAX_TASKS {
+        if s.procs[i].state == ProcState::Blocked
+            && s.procs[i].wait_sync == 4
+            && s.procs[i].wait_mutex_id == id as i16
+        {
+            let owner = s.procs[i].pid;
+            let m = &mut syncs().mutexes[id];
+            m.locked = true;
+            m.owner = owner;
+            s.procs[i].wait_sync = 0;
+            s.procs[i].state = ProcState::Ready;
+            return;
+        }
+    }
+    // Otherwise make the mutex free and wake one retrying locker.
+    let m = &mut syncs().mutexes[id];
+    m.locked = false;
+    m.owner = 0;
+    for i in 0..MAX_TASKS {
+        if s.procs[i].state == ProcState::Blocked
+            && s.procs[i].wait_sync == 1
+            && s.procs[i].wait_sync_id == id as i16
+        {
+            s.procs[i].wait_sync = 0;
+            s.procs[i].state = ProcState::Ready;
+            return;
+        }
+    }
+}
+
+pub fn mutex_unlock_current(id: usize) -> isize {
+    if id >= MAX_SYNC || !syncs().mutexes[id].used {
+        return -1;
+    }
+    let s = sched();
+    let tid = s.procs[s.current].pid;
+    let m = &syncs().mutexes[id];
+    if !m.locked || m.owner != tid {
+        return -1;
+    }
+    wake_mutex_waiters(id);
+    0
+}
+
+pub fn sem_create_current(initial: usize) -> isize {
+    let sy = syncs();
+    for i in 0..MAX_SYNC {
+        if !sy.sems[i].used {
+            sy.sems[i] = EMPTY_SEM;
+            sy.sems[i].used = true;
+            sy.sems[i].count = initial;
+            return i as isize;
+        }
+    }
+    -1
+}
+
+pub fn sem_up_current(id: usize) -> isize {
+    if id >= MAX_SYNC || !syncs().sems[id].used {
+        return -1;
+    }
+    syncs().sems[id].count += 1;
+    let s = sched();
+    for i in 0..MAX_TASKS {
+        if s.procs[i].state == ProcState::Blocked
+            && s.procs[i].wait_sync == 2
+            && s.procs[i].wait_sync_id == id as i16
+        {
+            s.procs[i].wait_sync = 0;
+            s.procs[i].state = ProcState::Ready;
+            break;
+        }
+    }
+    0
+}
+
+pub fn sem_down_current(frame: &mut TrapFrame, id: usize) -> IoResult {
+    if id >= MAX_SYNC || !syncs().sems[id].used {
+        return IoResult::Done(-1);
+    }
+    if syncs().sems[id].count > 0 {
+        syncs().sems[id].count -= 1;
+        return IoResult::Done(0);
+    }
+    let s = sched();
+    let cur = s.current;
+    s.procs[cur].frame = *frame;
+    s.procs[cur].state = ProcState::Blocked;
+    s.procs[cur].wait_sync = 2;
+    s.procs[cur].wait_sync_id = id as i16;
+    s.procs[cur].wait_pid = 0;
+    s.procs[cur].wait_pipe = -1;
+    match pick_next(s) {
+        Some(next) => switch_to(s, next, frame),
+        None => unsafe { trap::kernel_resume(0) },
+    }
+    IoResult::Blocked
+}
+
+pub fn condvar_create_current() -> isize {
+    let sy = syncs();
+    for i in 0..MAX_SYNC {
+        if !sy.conds[i].used {
+            sy.conds[i] = EMPTY_COND;
+            sy.conds[i].used = true;
+            return i as isize;
+        }
+    }
+    -1
+}
+
+pub fn condvar_signal_current(id: usize) -> isize {
+    if id >= MAX_SYNC || !syncs().conds[id].used {
+        return -1;
+    }
+    let s = sched();
+    for i in 0..MAX_TASKS {
+        if s.procs[i].state == ProcState::Blocked
+            && s.procs[i].wait_sync == 3
+            && s.procs[i].wait_sync_id == id as i16
+        {
+            let mid = s.procs[i].wait_mutex_id;
+            if mid >= 0 && (mid as usize) < MAX_SYNC && syncs().mutexes[mid as usize].used {
+                let m = &mut syncs().mutexes[mid as usize];
+                if !m.locked {
+                    m.locked = true;
+                    m.owner = s.procs[i].pid;
+                    s.procs[i].wait_sync = 0;
+                    s.procs[i].state = ProcState::Ready;
+                } else {
+                    s.procs[i].wait_sync = 4;
+                }
+            }
+            break;
+        }
+    }
+    0
+}
+
+pub fn condvar_wait_current(frame: &mut TrapFrame, cond_id: usize, mutex_id: usize) -> IoResult {
+    if cond_id >= MAX_SYNC || mutex_id >= MAX_SYNC || !syncs().conds[cond_id].used || !syncs().mutexes[mutex_id].used {
+        return IoResult::Done(-1);
+    }
+    let s = sched();
+    let cur = s.current;
+    let tid = s.procs[cur].pid;
+    {
+        let m = &syncs().mutexes[mutex_id];
+        if !m.locked || m.owner != tid {
+            return IoResult::Done(-1);
+        }
+    }
+    // Release the mutex and wake waiters before blocking on the condvar.
+    wake_mutex_waiters(mutex_id);
+    frame.sepc += 4;
+    frame.regs[10] = 0;
+    s.procs[cur].frame = *frame;
+    s.procs[cur].state = ProcState::Blocked;
+    s.procs[cur].wait_sync = 3;
+    s.procs[cur].wait_sync_id = cond_id as i16;
+    s.procs[cur].wait_mutex_id = mutex_id as i16;
+    s.procs[cur].wait_pid = 0;
+    s.procs[cur].wait_pipe = -1;
+    match pick_next(s) {
+        Some(next) => switch_to(s, next, frame),
+        None => unsafe { trap::kernel_resume(0) },
+    }
+    IoResult::Blocked
+}
+
+/// Return the current process (thread group) id./// Return the current process (thread group) id.
 pub fn current_pid() -> usize {
+    let s = sched();
+    s.procs[s.current].tgid
+}
+
+/// Return the current thread id.
+pub fn current_tid() -> usize {
     let s = sched();
     s.procs[s.current].pid
 }
@@ -842,6 +1280,12 @@ pub fn run_all() -> ! {
         sig_pending: 0,
         sig_saved: [EMPTY_SIGNAL_SAVED; MAX_SIGDEPTH],
         sig_depth: 0,
+        tgid: 1,
+        is_thread: false,
+        wait_is_tid: false,
+        wait_sync: 0,
+        wait_sync_id: -1,
+        wait_mutex_id: -1,
     };
     s.current = 0;
     s.next_pid = 2;

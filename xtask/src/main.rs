@@ -106,6 +106,10 @@ const USER_APPS: &[&str] = &[
     "pipetest",
     "pipe_large",
     "signal",
+    "threads",
+    "mutex",
+    "semaphore",
+    "condvar",
 ];
 
 fn build_user_app() -> Result<(), String> {
@@ -286,6 +290,10 @@ fn test_qemu() -> Result<(), String> {
         "pipetest",
         "pipe_large",
         "signal",
+        "threads",
+        "mutex",
+        "semaphore",
+        "condvar",
         "exit",
     ];
     std::thread::sleep(Duration::from_millis(300));
@@ -315,6 +323,10 @@ fn test_qemu() -> Result<(), String> {
         "pipe_large_test passed!",
         "user signal handler called",
         "signal test passed!",
+        "threads test passed!",
+        "mutex test passed! counter=400",
+        "semaphore test passed!",
+        "condvar test passed!",
         "test.txt",
         "[kernel] init process: pid 1 (shell",
         "Test write A OK!",
@@ -335,7 +347,7 @@ fn test_qemu() -> Result<(), String> {
             return Err(format!("expected output missing: {needle}"));
         }
     }
-    println!("[test] lab7 output checks passed");
+    println!("[test] lab8 output checks passed");
     Ok(())
 }
 

@@ -21,7 +21,7 @@
 | lab5 | 进程管理 | fork/exec/wait、shell、启动 hart 正确处理 | 已完成 |
 | lab6 | 文件系统与 I/O | easy-fs、initrd 内存块设备、`/chosen` 取 initrd | 已完成 |
 | lab7 | 进程间通信 | pipe/signal 等 | 已完成 |
-| lab8 | 并发与同步 | 线程、互斥锁、信号量、条件变量 | 待开始 |
+| lab8 | 并发与同步 | 线程、互斥锁、信号量、条件变量 | 已完成 |
 | lab-vf2 | VF2 上板 | FIT 打包、U-Boot 加载、串口/JTAG 验证 | 等待 QEMU 全部完成 |
 
 ## 每阶段固定要求

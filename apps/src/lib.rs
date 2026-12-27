@@ -151,3 +151,64 @@ pub fn kill(pid: usize, signum: i32) -> isize {
 pub fn sigaction(signum: usize, action: &SignalAction) -> isize {
     syscall(SYSCALL_SIGACTION, signum, action as *const _ as usize, 0)
 }
+
+pub const SYSCALL_THREAD_CREATE: usize = 460;
+pub const SYSCALL_WAITTID: usize = 462;
+pub const SYSCALL_MUTEX_CREATE: usize = 463;
+pub const SYSCALL_MUTEX_LOCK: usize = 464;
+pub const SYSCALL_MUTEX_UNLOCK: usize = 466;
+pub const SYSCALL_SEM_CREATE: usize = 467;
+pub const SYSCALL_SEM_UP: usize = 468;
+pub const SYSCALL_SEM_DOWN: usize = 470;
+pub const SYSCALL_COND_CREATE: usize = 471;
+pub const SYSCALL_COND_SIGNAL: usize = 472;
+pub const SYSCALL_COND_WAIT: usize = 473;
+pub const SYSCALL_GETTID: usize = 178;
+
+pub fn thread_create(entry: usize, arg: usize) -> isize {
+    syscall(SYSCALL_THREAD_CREATE, entry, arg, 0)
+}
+
+pub fn waittid(tid: usize) -> isize {
+    syscall(SYSCALL_WAITTID, tid, 0, 0)
+}
+
+pub fn gettid() -> isize {
+    syscall(SYSCALL_GETTID, 0, 0, 0)
+}
+
+pub fn mutex_create(blocking: bool) -> isize {
+    syscall(SYSCALL_MUTEX_CREATE, blocking as usize, 0, 0)
+}
+
+pub fn mutex_lock(id: usize) -> isize {
+    syscall(SYSCALL_MUTEX_LOCK, id, 0, 0)
+}
+
+pub fn mutex_unlock(id: usize) -> isize {
+    syscall(SYSCALL_MUTEX_UNLOCK, id, 0, 0)
+}
+
+pub fn semaphore_create(count: usize) -> isize {
+    syscall(SYSCALL_SEM_CREATE, count, 0, 0)
+}
+
+pub fn semaphore_up(id: usize) -> isize {
+    syscall(SYSCALL_SEM_UP, id, 0, 0)
+}
+
+pub fn semaphore_down(id: usize) -> isize {
+    syscall(SYSCALL_SEM_DOWN, id, 0, 0)
+}
+
+pub fn condvar_create() -> isize {
+    syscall(SYSCALL_COND_CREATE, 0, 0, 0)
+}
+
+pub fn condvar_signal(id: usize) -> isize {
+    syscall(SYSCALL_COND_SIGNAL, id, 0, 0)
+}
+
+pub fn condvar_wait(cond_id: usize, mutex_id: usize) -> isize {
+    syscall(SYSCALL_COND_WAIT, cond_id, mutex_id, 0)
+}
