@@ -22,7 +22,7 @@ fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let mut generated = String::from("/// Embedded user applications in launch order.\npub static APPS: &[(&str, &[u8])] = &[\n");
     for app in APPS {
-        let src = images.join(format!("{app}.bin"));
+        let src = images.join(format!("{app}.elf"));
         println!("cargo:rerun-if-changed={}", src.display());
         if !src.exists() {
             panic!(
@@ -30,10 +30,10 @@ fn main() {
                 src.display()
             );
         }
-        let dst = out_dir.join(format!("{app}.bin"));
+        let dst = out_dir.join(format!("{app}.elf"));
         fs::copy(&src, &dst).expect("copy app binary into OUT_DIR");
         generated.push_str(&format!(
-            "    (\"{app}\", include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{app}.bin\"))),\n"
+            "    (\"{app}\", include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{app}.elf\"))),\n"
         ));
     }
     generated.push_str("];\n");

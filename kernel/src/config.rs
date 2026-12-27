@@ -1,12 +1,12 @@
-//! Fixed teaching memory layout used before paging is introduced in lab4.
+//! Memory layout constants for the Sv39 user address space (lab4).
 
-/// Base address of the user task area.
-pub const USER_BASE: usize = 0x8040_0000;
-/// Per-task physical slot size: code at the bottom, stack growing from the top.
-pub const USER_TASK_SLOT: usize = 0x40000;
+/// User program virtual base (all apps are linked at this address).
+pub const USER_CODE_BASE: usize = 0x1_0000;
+/// User stack top virtual address.
+pub const USER_STACK_TOP: usize = 0x1000_0000;
+/// Number of 4K pages mapped for each user stack.
+pub const USER_STACK_PAGES: usize = 16;
+/// Bottom of the user stack mapping.
+pub const USER_STACK_BOTTOM: usize = USER_STACK_TOP - USER_STACK_PAGES * 4096;
 /// Maximum number of simultaneously resident tasks.
 pub const MAX_TASKS: usize = 16;
-/// End of the user task area.
-pub const USER_END: usize = USER_BASE + USER_TASK_SLOT * MAX_TASKS;
-/// Gap kept between the task stack top and the slot end.
-pub const USER_STACK_MARGIN: usize = 16;

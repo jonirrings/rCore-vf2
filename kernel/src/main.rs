@@ -1,4 +1,4 @@
-//! Kernel entry, platform discovery and lab3 multitasking bring-up.
+//! Kernel entry, platform discovery, paging and multitasking bring-up.
 
 #![deny(missing_docs)]
 #![deny(warnings)]
@@ -11,8 +11,11 @@ use core::arch::global_asm;
 mod console;
 mod config;
 mod lang_items;
+mod loader;
 mod logging;
+mod paging;
 mod platform;
+mod pmm;
 mod sbi;
 mod scheduler;
 mod trap;
@@ -57,6 +60,8 @@ pub extern "C" fn rust_main(hart_id: usize, dtb_addr: usize) -> ! {
     );
     println!("[kernel] timebase-frequency: {} Hz", fdt.timebase_frequency);
     platform::timer::init(fdt.timebase_frequency);
+    let pmm_info = pmm::init(fdt, boot.dtb_addr);
+    paging::init(pmm_info.end);
     match fdt.chosen_boot_hart {
         Some(h) => println!("[kernel] chosen boot-hartid: {}", h),
         None => println!("[kernel] chosen boot-hartid: <absent>"),

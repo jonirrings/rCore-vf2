@@ -28,6 +28,12 @@
   - SBI TIME 设置下一次中断，`rdtime` 读取时间，定时器中断驱动轮转抢占
   - 每个任务拥有独立物理槽（代码 + 栈），内核保存/恢复完整陷入帧切换任务
   - 支持 `yield(124)` 协作让出和 `gettimeofday(169)`，新增 yield0/1/2 和 sleep 测试应用
+- `lab4` 已完成：
+  - 解析 DTB `/memory`、`/reserved-memory`、`/chosen` initrd（如有），从 `ekernel` 起最多管理 256MB 物理内存，并在日志列出保留区
+  - 静态位图物理页分配器，分配 4K 帧
+  - Sv39 页表：内核恒等映射内核与可管理物理窗口，每个任务独立用户页表并切换 `satp`
+  - 应用改为 ELF64，统一链接在用户虚拟地址 `0x10000`，加载器映射 PT_LOAD 段和用户栈；任务间物理页完全隔离
+  - 用户非法访问触发页错误（如 `store/AMO page fault`）并只终止当前任务
 - 后续实验按 [docs/ROADMAP.md](docs/ROADMAP.md) 顺序推进。
 
 ## 环境
@@ -49,7 +55,7 @@ cargo xtask build
 # 在 QEMU 运行
 cargo xtask run
 
-# 自动跑当前（lab3）输出检查
+# 自动跑当前（lab4）输出检查
 cargo xtask test
 
 # 启动带 GDB stub 的 QEMU（默认 -s -S，等待 :1234）

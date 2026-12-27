@@ -54,6 +54,20 @@
 - `apps/`：新增 `yield0/yield1/yield2` 和 `sleep`，`apps/src/lib.rs` 提供 `yield_`、`get_time_ms`。
 - 定时器频率完全来自 DTB；当前使用 `rdtime` 读取 SBI time CSR，后续若真机固件不开放该 CSR 需在平台层增加回退方案（记录在 portability 约束中）。
 
+## lab4 新增内容
+
+- `platform/fdt.rs`：新增解析 `/reserved-memory/*/reg` 与 `/chosen/linux,initrd-start/end`。
+- `pmm.rs`：静态 65536-bit 位图物理页分配器；管理窗口从 `ekernel` 对齐处起最多 256MB 且对齐到 2MB；按 DTB 内存、内核镜像、DTB、`/reserved-memory`、initrd 标记保留帧；`alloc_frame` 返回清零的 4K 物理页。
+- `paging.rs`：Sv39 实现。
+  - 内核恒等映射 `0x80200000..managed_end`，使用 2MB 大页、S 模式 RWX。
+  - 每个用户任务独立根页表；用户页 4K 映射并带 U 位；`activate(root)` 写 `satp`（Sv39, ASID=0）并 `sfence.vma`。
+  - 提供页表遍历、用户页可读/可写检查供系统调用校验缓冲区。
+  - 所有任务页表共享内核恒等映射，因此陷入处理和 GDB 内核符号保持稳定。
+- `loader.rs`：最小 ELF64 RISC-V 解析器；按 PT_LOAD 分配并映射物理页、复制文件内容、清零 BSS、设置 R/W/X/U 权限；映射固定 16 页用户栈。
+- 用户地址空间统一为代码基址 `0x10000`、栈顶 `0x10000000`（16 页）；应用 ELF 由 `xtask` 构建后嵌入内核。
+- 任务初始 `sstatus` 增加 `SUM=1`，允许内核在系统调用中访问用户页（访问前仍用页表验证）。切换任务时通过 `paging::activate` 切换 `satp`。
+- 当前没有空闲页回收（任务退出不释放页），也不支持按需分页/mmap/sbrk；后续实验可继续扩展。
+
 ## 后续目标结构
 
 随着实验推进逐步拆分，不预先创建空模块：

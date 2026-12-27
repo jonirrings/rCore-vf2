@@ -23,6 +23,12 @@ pub struct FdtInfo {
     pub timebase_frequency: u64,
     /// `/chosen/boot-hartid` if present.
     pub chosen_boot_hart: Option<u64>,
+    /// `/chosen` initrd physical range if present.
+    pub initrd: Option<(u64, u64)>,
+    /// `/reserved-memory` regions (base, size).
+    pub reserved: [(u64, u64); 8],
+    /// Number of valid entries in `reserved`.
+    pub reserved_count: usize,
 }
 
 impl FdtInfo {
@@ -87,8 +93,13 @@ pub fn parse(dtb_addr: usize) -> Result<FdtInfo, FdtError> {
         memory_size: 0,
         timebase_frequency: 0,
         chosen_boot_hart: None,
+        initrd: None,
+        reserved: [(0, 0); 8],
+        reserved_count: 0,
     };
     let mut found_memory = false;
+    let mut initrd_start: Option<u64> = None;
+    let mut initrd_end: Option<u64> = None;
     let mut depth = 0usize;
     let mut names: [&[u8]; 16] = [b""; 16];
     let mut pos = off_struct;
@@ -154,6 +165,29 @@ pub fn parse(dtb_addr: usize) -> Result<FdtInfo, FdtError> {
                         }
                     } else if eq(node, b"chosen") && pname == "boot-hartid" {
                         info.chosen_boot_hart = prop_u32(prop).map(|v| v as u64);
+                    } else if eq(node, b"chosen") && pname == "linux,initrd-start" {
+                        initrd_start = prop_to_u64(prop);
+                    } else if eq(node, b"chosen") && pname == "linux,initrd-end" {
+                        initrd_end = prop_to_u64(prop);
+                    }
+                } else if depth == 3 && eq(names[1], b"reserved-memory") && pname == "reg" {
+                    let ac = info.address_cells as usize;
+                    let sc = info.size_cells as usize;
+                    let entry_bytes = (ac + sc) * 4;
+                    if ac <= 2 && sc <= 2 && entry_bytes > 0 {
+                        let entries = prop.len() / entry_bytes;
+                        for idx in 0..entries {
+                            if info.reserved_count >= info.reserved.len() {
+                                break;
+                            }
+                            let off = idx * entry_bytes;
+                            let base = read_cells(prop, off / 4, ac);
+                            let size = read_cells(prop, off / 4 + ac, sc);
+                            if size != 0 {
+                                info.reserved[info.reserved_count] = (base, size);
+                                info.reserved_count += 1;
+                            }
+                        }
                     }
                 }
             }
@@ -164,6 +198,11 @@ pub fn parse(dtb_addr: usize) -> Result<FdtInfo, FdtError> {
     }
     if !found_memory {
         return Err(FdtError::MissingMemory);
+    }
+    if let (Some(start), Some(end)) = (initrd_start, initrd_end) {
+        if end > start {
+            info.initrd = Some((start, end));
+        }
     }
     Ok(info)
 }
@@ -179,6 +218,17 @@ fn be_u32(data: &[u8], off: usize) -> Option<u32> {
 
 fn prop_u32(prop: &[u8]) -> Option<u32> {
     be_u32(prop, 0)
+}
+
+fn prop_to_u64(prop: &[u8]) -> Option<u64> {
+    if prop.is_empty() || prop.len() > 8 {
+        return None;
+    }
+    let mut value = 0u64;
+    for &b in prop {
+        value = (value << 8) | b as u64;
+    }
+    Some(value)
 }
 
 fn read_cells(prop: &[u8], start: usize, cells: usize) -> u64 {

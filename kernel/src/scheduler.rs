@@ -5,7 +5,9 @@
 
 use core::cell::UnsafeCell;
 
-use crate::config::{MAX_TASKS, USER_BASE, USER_END, USER_STACK_MARGIN, USER_TASK_SLOT};
+use crate::config::{MAX_TASKS, USER_STACK_TOP};
+use crate::loader;
+use crate::paging;
 use crate::trap::{self, TrapFrame};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,12 +22,14 @@ struct Task {
     frame: TrapFrame,
     state: TaskState,
     name: &'static str,
+    root: usize,
 }
 
 const EMPTY_TASK: Task = Task {
     frame: TrapFrame::zero(),
     state: TaskState::Exited,
     name: "",
+    root: 0,
 };
 
 struct Scheduler {
@@ -54,7 +58,7 @@ fn sched() -> &'static mut Scheduler {
     unsafe { &mut *SCHED.0.get() }
 }
 
-/// Load all embedded applications into per-task memory slots.
+/// Load all embedded ELF applications into private Sv39 address spaces.
 pub fn init(apps: &[(&'static str, &'static [u8])]) {
     let s = sched();
     let count = apps.len().min(MAX_TASKS);
@@ -67,44 +71,41 @@ pub fn init(apps: &[(&'static str, &'static [u8])]) {
     }
     let sstatus = trap::user_initial_sstatus();
     for (i, (name, data)) in apps.iter().take(count).enumerate() {
-        let base = USER_BASE + i * USER_TASK_SLOT;
-        let slot_end = base + USER_TASK_SLOT;
-        debug_assert!(slot_end <= USER_END);
-        if data.len() > USER_TASK_SLOT - 0x1000 {
-            crate::println!(
-                "[kernel] scheduler: app {} too large ({:#x} bytes)",
-                name,
-                data.len()
-            );
-            s.tasks[i] = Task {
-                frame: TrapFrame::zero(),
-                state: TaskState::Exited,
-                name,
-            };
-            s.failed += 1;
-            continue;
+        match loader::load_elf(data) {
+            Ok(loaded) => {
+                let mut frame = TrapFrame::zero();
+                frame.regs[2] = USER_STACK_TOP - 16;
+                frame.sepc = loaded.entry;
+                frame.sstatus = sstatus;
+                s.tasks[i] = Task {
+                    frame,
+                    state: TaskState::Ready,
+                    name,
+                    root: loaded.root,
+                };
+                crate::println!(
+                    "[kernel] task {}: entry {:#x}, stack top {:#x}, root {:#x}",
+                    name,
+                    loaded.entry,
+                    frame.regs[2],
+                    loaded.root
+                );
+            }
+            Err(e) => {
+                crate::println!(
+                    "[kernel] scheduler: failed to load {}: {}",
+                    name,
+                    e
+                );
+                s.tasks[i] = Task {
+                    frame: TrapFrame::zero(),
+                    state: TaskState::Exited,
+                    name,
+                    root: 0,
+                };
+                s.failed += 1;
+            }
         }
-        unsafe {
-            core::ptr::write_bytes(base as *mut u8, 0, USER_TASK_SLOT);
-            core::ptr::copy_nonoverlapping(data.as_ptr(), base as *mut u8, data.len());
-            core::arch::asm!("fence.i", options(nostack, preserves_flags));
-        }
-        let mut frame = TrapFrame::zero();
-        frame.regs[2] = slot_end - USER_STACK_MARGIN;
-        frame.sepc = base;
-        frame.sstatus = sstatus;
-        s.tasks[i] = Task {
-            frame,
-            state: TaskState::Ready,
-            name,
-        };
-        crate::println!(
-            "[kernel] task {}: code {:#x} ({} bytes), stack top {:#x}",
-            name,
-            base,
-            data.len(),
-            frame.regs[2]
-        );
     }
     s.count = count;
     s.current = 0;
@@ -137,6 +138,7 @@ pub fn schedule(frame: &mut TrapFrame) {
         Some(next) => {
             s.tasks[next].state = TaskState::Running;
             s.current = next;
+            paging::activate(s.tasks[next].root);
             *frame = s.tasks[next].frame;
         }
         None => {
@@ -162,6 +164,7 @@ fn terminate_current(frame: &mut TrapFrame, code: i32) {
         Some(next) => {
             s.tasks[next].state = TaskState::Running;
             s.current = next;
+            paging::activate(s.tasks[next].root);
             *frame = s.tasks[next].frame;
         }
         None => {
@@ -193,14 +196,14 @@ pub fn fault_current(frame: &mut TrapFrame, scause: usize, stval: usize) {
     terminate_current(frame, -1);
 }
 
-/// Return the first task's frame pointer, or `None` if nothing can run.
-pub fn first_frame_ptr() -> Option<*const TrapFrame> {
+/// Return the first task's frame pointer and page-table root.
+pub fn first_task() -> Option<(*const TrapFrame, usize)> {
     let s = sched();
     for i in 0..s.count {
         if s.tasks[i].state == TaskState::Ready {
             s.tasks[i].state = TaskState::Running;
             s.current = i;
-            return Some(&s.tasks[i].frame as *const TrapFrame);
+            return Some((&s.tasks[i].frame as *const TrapFrame, s.tasks[i].root));
         }
     }
     None
@@ -215,13 +218,14 @@ pub fn summary() -> (usize, usize) {
 /// Run applications as concurrent scheduled tasks until all have exited.
 pub fn run_all(apps: &[(&'static str, &'static [u8])]) -> ! {
     init(apps);
-    let first = match first_frame_ptr() {
-        Some(frame) => frame,
+    let (first, first_root) = match first_task() {
+        Some(task) => task,
         None => {
             crate::println!("[kernel] scheduler: no runnable tasks");
             crate::sbi::shutdown();
         }
     };
+    paging::activate(first_root);
     trap::run_tasks(first);
     let (total, failed) = summary();
     crate::println!(

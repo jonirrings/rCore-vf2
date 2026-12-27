@@ -2,7 +2,7 @@
 
 use core::arch::{asm, global_asm};
 
-use crate::config::{USER_BASE, USER_END};
+use crate::paging;
 use crate::platform::timer;
 use crate::scheduler;
 
@@ -232,7 +232,10 @@ pub fn user_initial_sstatus() -> usize {
     unsafe {
         asm!("csrr {}, sstatus", out(reg) sstatus, options(nomem, nostack, preserves_flags));
     }
-    (sstatus & !((1usize << 8) | (1usize << 5) | (1usize << 1))) | (1usize << 5)
+    // SPP=0, SPIE=1, SIE=0, SUM=1 (allow kernel access to user pages during syscalls).
+    (sstatus & !((1usize << 8) | (1usize << 5) | (1usize << 1) | (1usize << 18)))
+        | (1usize << 5)
+        | (1usize << 18)
 }
 
 /// Enter the scheduler and run until all tasks finish.
@@ -260,14 +263,6 @@ pub unsafe fn kernel_resume(code: usize) -> ! {
     kernel_resume_from_user(code)
 }
 
-fn user_range(ptr: usize, len: usize) -> bool {
-    ptr >= USER_BASE
-        && ptr
-            .checked_add(len)
-            .map(|end| end <= USER_END)
-            .unwrap_or(false)
-}
-
 fn handle_syscall(frame: &mut TrapFrame) {
     let id = frame.regs[17]; // a7
     let a0 = frame.regs[10];
@@ -275,7 +270,7 @@ fn handle_syscall(frame: &mut TrapFrame) {
     let a2 = frame.regs[12];
     match id {
         SYSCALL_WRITE => {
-            if !user_range(a1, a2) {
+            if !paging::is_user_mapped_range(a1, a2) {
                 crate::println!(
                     "[kernel] invalid write buffer ptr={:#x} len={:#x}",
                     a1,
@@ -299,7 +294,7 @@ fn handle_syscall(frame: &mut TrapFrame) {
             scheduler::schedule(frame);
         }
         SYSCALL_GETTIMEOFDAY => {
-            if !user_range(a0, 2 * core::mem::size_of::<usize>()) {
+            if !paging::is_user_writable(a0, 2 * core::mem::size_of::<usize>()) {
                 frame.regs[10] = (-1isize) as usize;
             } else {
                 let (sec, usec) = timer::ticks_to_time(timer::current_ticks());
